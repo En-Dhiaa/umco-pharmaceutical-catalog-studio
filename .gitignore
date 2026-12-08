@@ -1,0 +1,17 @@
+node_modules/
+dist/
+client/dist/
+server/dist/
+storage/umco-studio.db*
+storage/exports/*
+storage/assets/uploads/*
+storage/tmp/
+!storage/assets/uploads/.gitkeep
+!storage/exports/.gitkeep
+.env
+.env.*
+!.env.example
+*.log
+*.docx
+صورة للاصناف كلها.jpg
+الصور المفرغة/
