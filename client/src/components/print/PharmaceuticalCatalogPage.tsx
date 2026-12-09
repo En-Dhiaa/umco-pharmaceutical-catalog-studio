@@ -17,14 +17,22 @@ import type {
 } from '@shared/types';
 import {
   analyzePageLayout,
-  computePageDisplayNumber,
+  computeBookPageDisplayNumber,
   getEffectivePageDesign,
+  isCoverPage,
 } from '../../utils/layoutEngine';
+import {
+  resolveColumnHeadingStyles,
+  resolveFooterStyles,
+  resolveHeaderStyles,
+  resolveProductStyles,
+} from '../../utils/fullDesignResolver';
 import { resolveCssFontFamily } from '../../utils/fontLoader';
 import './PharmaceuticalCatalogPage.css';
 
 export type SelectionTarget =
   | { type: 'page' }
+  | { type: 'cover' }
   | { type: 'header' }
   | { type: 'columnHeadings' }
   | { type: 'footer' }
@@ -112,32 +120,113 @@ export const PharmaceuticalCatalogPage: React.FC<
     [project, page]
   );
 
-  const pageNumberText = useMemo(
-    () => computePageDisplayNumber(page, pageIndex, design),
-    [page, pageIndex, design]
+  const pageNumberText = useMemo(() => {
+    const idx = project.pages.findIndex((p) => p.id === page.id);
+    return computeBookPageDisplayNumber(
+      project.pages,
+      idx >= 0 ? idx : pageIndex,
+      design
+    );
+  }, [project.pages, page.id, pageIndex, design]);
+
+  const headerStyles = useMemo(() => resolveHeaderStyles(design), [design]);
+  const colHeadingStyles = useMemo(
+    () => resolveColumnHeadingStyles(design),
+    [design]
   );
+  const footerStyles = useMemo(() => resolveFooterStyles(design), [design]);
 
   const detailsCellRefs = useRef<Record<string, HTMLDivElement | null>>({});
   const altCellRefs = useRef<Record<string, HTMLDivElement | null>>({});
   const [overflowingCells, setOverflowingCells] = useState<Set<string>>(
     () => new Set()
   );
+  const [cellFitScales, setCellFitScales] = useState<
+    Record<string, { det: number; alt: number }>
+  >({});
+  const scaleSignatureRef = useRef<string>('');
+  const scalePassCountRef = useRef<Record<string, number>>({});
   const [inlineEditKey, setInlineEditKey] = useState<string | null>(null);
 
-  // Detect cell content overflow inside fixed-height CSS Grid cells without altering table geometry
+  // Reset proportional cell fit scales when placements or Full Design / product typography change
+  const designSignature = useMemo(
+    () =>
+      JSON.stringify({
+        pid: page.id,
+        rowMode: design.rowMode,
+        fullDesign: design.fullDesign,
+        typography: design.typography,
+        placements: page.placements.map((pl) => {
+          const pr = productMap.get(pl.productId);
+          return [
+            pl.placementId,
+            pl.rowHeightMm,
+            pr?.updatedAt,
+            pr?.displaySettings,
+            pr?.alternatives.length,
+          ];
+        }),
+      }),
+    [page.id, design.rowMode, design.fullDesign, design.typography, page.placements, productMap]
+  );
+
+  // Detect cell overflow inside fixed-height cells and gently auto-fit font scale to prevent clipping/overlap
   useLayoutEffect(() => {
-    const checkOverflow = () => {
+    if (isCoverPage(page)) return;
+
+    if (scaleSignatureRef.current !== designSignature) {
+      scaleSignatureRef.current = designSignature;
+      scalePassCountRef.current = {};
+      if (Object.keys(cellFitScales).length > 0) {
+        setCellFitScales({});
+        return;
+      }
+    }
+
+    const checkOverflowAndFit = () => {
       const nextOverflow = new Set<string>();
+      const nextScales: Record<string, { det: number; alt: number }> = {
+        ...cellFitScales,
+      };
+      let scalesChanged = false;
 
       for (const placement of page.placements) {
-        const detEl = detailsCellRefs.current[placement.placementId];
-        const altEl = altCellRefs.current[placement.placementId];
-        if (
-          (detEl && detEl.scrollHeight > detEl.clientHeight + 2) ||
-          (altEl && altEl.scrollHeight > altEl.clientHeight + 2)
-        ) {
-          nextOverflow.add(placement.placementId);
+        const pid = placement.placementId;
+        const cur = nextScales[pid] || { det: 1, alt: 1 };
+        const passCount = scalePassCountRef.current[pid] || 0;
+        const detEl = detailsCellRefs.current[pid];
+        const altEl = altCellRefs.current[pid];
+
+        let detOver = Boolean(detEl && detEl.scrollHeight > detEl.clientHeight + 2);
+        let altOver = Boolean(altEl && altEl.scrollHeight > altEl.clientHeight + 2);
+
+        if ((detOver || altOver) && passCount < 4) {
+          let newDet = cur.det;
+          let newAlt = cur.alt;
+          if (detOver && detEl && cur.det > 0.62) {
+            const ratio = Math.max(0.5, (detEl.clientHeight - 3) / Math.max(1, detEl.scrollHeight));
+            newDet = Math.max(0.62, Number((cur.det * Math.sqrt(ratio)).toFixed(3)));
+          }
+          if (altOver && altEl && cur.alt > 0.62) {
+            const ratio = Math.max(0.5, (altEl.clientHeight - 3) / Math.max(1, altEl.scrollHeight));
+            newAlt = Math.max(0.62, Number((cur.alt * Math.sqrt(ratio)).toFixed(3)));
+          }
+          if (newDet !== cur.det || newAlt !== cur.alt) {
+            nextScales[pid] = { det: newDet, alt: newAlt };
+            scalePassCountRef.current[pid] = passCount + 1;
+            scalesChanged = true;
+            continue;
+          }
         }
+
+        if (detOver || altOver) {
+          nextOverflow.add(pid);
+        }
+      }
+
+      if (scalesChanged) {
+        setCellFitScales(nextScales);
+        return;
       }
 
       setOverflowingCells((prev) => {
@@ -154,18 +243,32 @@ export const PharmaceuticalCatalogPage: React.FC<
       });
     };
 
-    checkOverflow();
+    checkOverflowAndFit();
 
-    if (typeof ResizeObserver === 'undefined') return;
-    const observer = new ResizeObserver(checkOverflow);
+    let alive = true;
+    if (typeof document !== 'undefined' && document.fonts?.ready) {
+      void document.fonts.ready.then(() => {
+        if (alive) checkOverflowAndFit();
+      });
+    }
+
+    if (typeof ResizeObserver === 'undefined') {
+      return () => {
+        alive = false;
+      };
+    }
+    const observer = new ResizeObserver(checkOverflowAndFit);
     for (const placement of page.placements) {
       const detEl = detailsCellRefs.current[placement.placementId];
       const altEl = altCellRefs.current[placement.placementId];
       if (detEl) observer.observe(detEl);
       if (altEl) observer.observe(altEl);
     }
-    return () => observer.disconnect();
-  }, [page.placements, project.products, design, onCellOverflowDetected]);
+    return () => {
+      alive = false;
+      observer.disconnect();
+    };
+  }, [page, page.placements, designSignature, cellFitScales, onCellOverflowDetected]);
 
   const isTransparent =
     transparentBackground || design.background.mode === 'transparent';
@@ -224,10 +327,12 @@ export const PharmaceuticalCatalogPage: React.FC<
   const renderDetailsElement = (
     elKey: ElementKey,
     product: Product,
-    placementId: string
+    placementId: string,
+    detScale = 1
   ) => {
     const ds = product.displaySettings;
     if (ds.hiddenElements.includes(elKey)) return null;
+    const rs = resolveProductStyles(product, design);
 
     if (elKey === 'productName') {
       const displayText = ds.uppercaseName
@@ -265,11 +370,11 @@ export const PharmaceuticalCatalogPage: React.FC<
               style={{
                 width: '100%',
                 fontFamily: resolveCssFontFamily(
-                  ds.nameFontFamily || design.typography.englishHeadingFont,
+                  rs.nameFontFamily,
                   "'Arial Black', sans-serif"
                 ),
-                fontSize: `${ds.nameFontSizePt}pt`,
-                color: ds.nameColor,
+                fontSize: `${rs.nameFontSizePt * detScale}pt`,
+                color: rs.nameColor,
                 textAlign: ds.nameAlign,
                 border: '1px solid #d9242b',
                 borderRadius: 3,
@@ -301,11 +406,11 @@ export const PharmaceuticalCatalogPage: React.FC<
               className="catalog-prod-name"
               style={{
                 fontFamily: resolveCssFontFamily(
-                  ds.nameFontFamily || design.typography.englishHeadingFont,
+                  rs.nameFontFamily,
                   "'Arial Black', sans-serif"
                 ),
-                fontSize: `${ds.nameFontSizePt}pt`,
-                color: ds.nameColor,
+                fontSize: `${rs.nameFontSizePt * detScale}pt`,
+                color: rs.nameColor,
                 textAlign: ds.nameAlign,
               }}
             >
@@ -317,11 +422,11 @@ export const PharmaceuticalCatalogPage: React.FC<
               className="catalog-prod-name-ar"
               style={{
                 fontFamily: resolveCssFontFamily(
-                  ds.arabicDescFontFamily || design.typography.arabicBodyFont,
+                  rs.arabicNameFontFamily,
                   "'Cairo', sans-serif"
                 ),
-                fontSize: `${ds.arabicNameFontSizePt}pt`,
-                color: ds.arabicNameColor,
+                fontSize: `${rs.arabicNameFontSizePt * detScale}pt`,
+                color: rs.arabicNameColor,
                 textAlign: ds.nameAlign === 'left' ? 'right' : ds.nameAlign,
               }}
             >
@@ -367,12 +472,12 @@ export const PharmaceuticalCatalogPage: React.FC<
               style={{
                 width: '100%',
                 fontFamily: resolveCssFontFamily(
-                  design.typography.englishHeadingFont,
+                  rs.dosageFontFamily,
                   "'Arial Black', sans-serif"
                 ),
-                fontSize: `${ds.dosageFontSizePt}pt`,
+                fontSize: `${rs.dosageFontSizePt * detScale}pt`,
                 fontWeight: ds.dosageFontWeight,
-                color: ds.dosageColor,
+                color: rs.dosageColor,
                 border: '1px solid #d9242b',
                 borderRadius: 3,
               }}
@@ -402,12 +507,12 @@ export const PharmaceuticalCatalogPage: React.FC<
               className="catalog-dosage-form"
               style={{
                 fontFamily: resolveCssFontFamily(
-                  design.typography.englishHeadingFont,
+                  rs.dosageFontFamily,
                   "'Cairo', sans-serif"
                 ),
-                fontSize: `${ds.dosageFontSizePt}pt`,
+                fontSize: `${rs.dosageFontSizePt * detScale}pt`,
                 fontWeight: ds.dosageFontWeight,
-                color: ds.dosageColor,
+                color: rs.dosageColor,
                 textAlign: ds.nameAlign,
               }}
             >
@@ -433,11 +538,11 @@ export const PharmaceuticalCatalogPage: React.FC<
           style={{
             gap: `${ds.ingredientRowGapPx}px`,
             fontFamily: resolveCssFontFamily(
-              design.typography.englishBodyFont,
+              rs.ingredientFontFamily,
               "'Cairo', sans-serif"
             ),
-            fontSize: `${ds.ingredientFontSizePt}pt`,
-            color: ds.ingredientColor,
+            fontSize: `${rs.ingredientNameFontSizePt * detScale}pt`,
+            color: rs.ingredientNameColor,
           }}
           onClick={(e) => {
             if (!interactive || !onSelect) return;
@@ -466,7 +571,13 @@ export const PharmaceuticalCatalogPage: React.FC<
                   />
                 )}
                 {hasQuantity && (
-                  <span className="catalog-ingredient-qty">
+                  <span
+                    className="catalog-ingredient-qty"
+                    style={{
+                      fontSize: `${rs.ingredientQtyFontSizePt * detScale}pt`,
+                      color: rs.ingredientQtyColor,
+                    }}
+                  >
                     {ing.amount}
                     {ing.unit ? (ing.unit === '%' ? '%' : ` ${ing.unit}`) : ''}
                   </span>
@@ -516,12 +627,12 @@ export const PharmaceuticalCatalogPage: React.FC<
               style={{
                 width: '100%',
                 fontFamily: resolveCssFontFamily(
-                  ds.arabicDescFontFamily || design.typography.arabicBodyFont,
+                  rs.arabicDescFontFamily,
                   "'Cairo', sans-serif"
                 ),
-                fontSize: `${ds.arabicDescFontSizePt}pt`,
+                fontSize: `${rs.arabicDescFontSizePt * detScale}pt`,
                 lineHeight: ds.arabicDescLineHeight,
-                color: ds.arabicDescColor,
+                color: rs.arabicDescColor,
                 textAlign: ds.arabicDescAlign,
                 border: '1px solid #d9242b',
                 borderRadius: 3,
@@ -546,12 +657,12 @@ export const PharmaceuticalCatalogPage: React.FC<
               dir="rtl"
               style={{
                 fontFamily: resolveCssFontFamily(
-                  ds.arabicDescFontFamily || design.typography.arabicBodyFont,
+                  rs.arabicDescFontFamily,
                   "'Cairo', sans-serif"
                 ),
-                fontSize: `${ds.arabicDescFontSizePt}pt`,
+                fontSize: `${rs.arabicDescFontSizePt * detScale}pt`,
                 lineHeight: ds.arabicDescLineHeight,
-                color: ds.arabicDescColor,
+                color: rs.arabicDescColor,
                 textAlign: ds.arabicDescAlign,
               }}
             >
@@ -572,10 +683,62 @@ export const PharmaceuticalCatalogPage: React.FC<
     (i) => i.visible && i.column === 'right'
   );
 
+  if (isCoverPage(page)) {
+    const coverBg = transparentBackground
+      ? 'transparent'
+      : page.coverImage?.backgroundColor || '#ffffff';
+    const isCoverFit = page.coverImage?.fit === 'cover';
+    return (
+      <div
+        className={`catalog-print-page catalog-cover-page ${
+          transparentBackground ? 'transparent-bg' : ''
+        } ${
+          interactive
+            ? `catalog-editor-selectable ${
+                isSelected('cover') ? 'catalog-editor-selected' : ''
+              }`
+            : ''
+        }`}
+        data-page-id={page.id}
+        data-page-type={page.pageType}
+        data-page-number=""
+        style={{ backgroundColor: coverBg }}
+        onClick={(e) => {
+          if (interactive && onSelect) {
+            e.stopPropagation();
+            onSelect({ type: 'cover' });
+          }
+        }}
+      >
+        <div className="catalog-cover-container">
+          {page.coverImage?.url ? (
+            <img
+              src={page.coverImage.url}
+              alt={page.coverImage.alt || page.name}
+              className={`catalog-cover-image ${isCoverFit ? 'fit-cover' : ''}`}
+            />
+          ) : (
+            <div className="catalog-cover-placeholder">
+              <strong style={{ fontSize: '14pt', color: '#1e293b' }}>
+                {page.pageType === 'front-cover'
+                  ? 'Front Cover (الغلاف الأمامي)'
+                  : 'Back Cover (الغلاف الخلفي)'}
+              </strong>
+              <span style={{ fontSize: '10pt' }}>
+                Upload a full-page cover design image in the right Cover Inspector panel.
+              </span>
+            </div>
+          )}
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div
       className={`catalog-print-page ${isTransparent ? 'transparent-bg' : ''}`}
       data-page-id={page.id}
+      data-page-type="product"
       data-page-number={pageNumberText}
       style={{
         backgroundColor: isTransparent
@@ -677,11 +840,11 @@ export const PharmaceuticalCatalogPage: React.FC<
                         style={{
                           width: '100%',
                           fontFamily: resolveCssFontFamily(
-                            design.header.arabicFontFamily,
+                            headerStyles.arabicFontFamily,
                             "'Cairo', sans-serif"
                           ),
-                          fontSize: `${design.header.arabicFontSizePt}pt`,
-                          color: design.header.arabicColor,
+                          fontSize: `${headerStyles.arabicFontSizePt}pt`,
+                          color: headerStyles.arabicColor,
                           textAlign: design.header.alignment,
                           border: '1px solid #d9242b',
                           borderRadius: 4,
@@ -707,11 +870,11 @@ export const PharmaceuticalCatalogPage: React.FC<
                         dir="rtl"
                         style={{
                           fontFamily: resolveCssFontFamily(
-                            design.header.arabicFontFamily,
+                            headerStyles.arabicFontFamily,
                             "'Cairo', sans-serif"
                           ),
-                          fontSize: `${design.header.arabicFontSizePt}pt`,
-                          color: design.header.arabicColor,
+                          fontSize: `${headerStyles.arabicFontSizePt}pt`,
+                          color: headerStyles.arabicColor,
                           textAlign: design.header.alignment,
                         }}
                       >
@@ -727,11 +890,11 @@ export const PharmaceuticalCatalogPage: React.FC<
                       className="catalog-header-english"
                       style={{
                         fontFamily: resolveCssFontFamily(
-                          design.header.englishFontFamily,
+                          headerStyles.englishFontFamily,
                           "'Cairo', sans-serif"
                         ),
-                        fontSize: `${design.header.englishFontSizePt}pt`,
-                        color: design.header.englishColor,
+                        fontSize: `${headerStyles.englishFontSizePt}pt`,
+                        color: headerStyles.englishColor,
                         textAlign: design.header.alignment,
                       }}
                     >
@@ -744,8 +907,8 @@ export const PharmaceuticalCatalogPage: React.FC<
                     <p
                       className="catalog-header-subtitle"
                       style={{
-                        fontSize: `${design.header.subtitleFontSizePt}pt`,
-                        color: design.header.subtitleColor,
+                        fontSize: `${headerStyles.subtitleFontSizePt}pt`,
+                        color: headerStyles.subtitleColor,
                         textAlign: design.header.alignment,
                       }}
                     >
@@ -787,11 +950,11 @@ export const PharmaceuticalCatalogPage: React.FC<
                 style={{
                   gridTemplateColumns: `${packagePct}% ${design.columns.detailsWidthPct}% ${design.columns.alternativeWidthPct}%`,
                   fontFamily: resolveCssFontFamily(
-                    design.columnHeadings.fontFamily,
+                    colHeadingStyles.fontFamily,
                     "'Cairo', sans-serif"
                   ),
-                  fontSize: `${design.columnHeadings.fontSizePt}pt`,
-                  color: design.columnHeadings.color,
+                  fontSize: `${colHeadingStyles.fontSizePt}pt`,
+                  color: colHeadingStyles.color,
                 }}
               >
                 <div className="catalog-col-label-cell">
@@ -926,6 +1089,11 @@ export const PharmaceuticalCatalogPage: React.FC<
 
                   const primaryImages = product.productImages || [];
                   const ds = product.displaySettings;
+                  const rs = resolveProductStyles(product, design);
+                  const fitScale = cellFitScales[placement.placementId] || {
+                    det: 1,
+                    alt: 1,
+                  };
                   const visibleAlternatives = product.alternatives.filter(
                     (a) => a.status !== 'rejected'
                   );
@@ -936,10 +1104,11 @@ export const PharmaceuticalCatalogPage: React.FC<
                       : altCount > 6
                         ? Math.max(1.12, ds.alternativeLineHeight - 0.08)
                         : ds.alternativeLineHeight;
-                  const adaptiveAltSizePt =
+                  const baseAltSizePt =
                     altCount > 10
-                      ? Math.max(6.8, ds.alternativeFontSizePt - 1.2)
-                      : ds.alternativeFontSizePt;
+                      ? Math.max(6.8, rs.alternativeFontSizePt - 1.2)
+                      : rs.alternativeFontSizePt;
+                  const adaptiveAltSizePt = baseAltSizePt * fitScale.alt;
 
                   return (
                     <React.Fragment key={placement.placementId}>
@@ -1056,7 +1225,8 @@ export const PharmaceuticalCatalogPage: React.FC<
                           renderDetailsElement(
                             elKey,
                             product,
-                            placement.placementId
+                            placement.placementId,
+                            fitScale.det
                           )
                         )}
                       </div>
@@ -1101,12 +1271,12 @@ export const PharmaceuticalCatalogPage: React.FC<
                           style={{
                             textAlign: ds.alternativeAlign,
                             fontFamily: resolveCssFontFamily(
-                              design.typography.englishBodyFont,
+                              rs.alternativeFontFamily,
                               "'Cairo', sans-serif"
                             ),
                             fontSize: `${adaptiveAltSizePt}pt`,
                             fontWeight: ds.alternativeFontWeight,
-                            color: ds.alternativeColor,
+                            color: rs.alternativeColor,
                             lineHeight: adaptiveAltLineHeight,
                           }}
                         >
@@ -1116,9 +1286,9 @@ export const PharmaceuticalCatalogPage: React.FC<
                               className="catalog-alternative-item"
                               dir="auto"
                               style={{
-                                color: alt.color || ds.alternativeColor,
+                                color: alt.color || rs.alternativeColor,
                                 fontSize: alt.fontSizePt
-                                  ? `${alt.fontSizePt}pt`
+                                  ? `${alt.fontSizePt * fitScale.alt}pt`
                                   : undefined,
                                 fontWeight:
                                   alt.fontWeight || ds.alternativeFontWeight,
@@ -1246,8 +1416,12 @@ export const PharmaceuticalCatalogPage: React.FC<
               <div
                 className="catalog-footer-cols"
                 style={{
-                  color: design.footer.textColor,
-                  fontSize: `${design.footer.fontSizePt}pt`,
+                  color: footerStyles.textColor,
+                  fontSize: `${footerStyles.fontSizePt}pt`,
+                  fontFamily: resolveCssFontFamily(
+                    footerStyles.fontFamily,
+                    "'Cairo', sans-serif"
+                  ),
                   gap: `${design.footer.spacingMm}mm 4mm`,
                 }}
               >

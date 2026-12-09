@@ -1,14 +1,291 @@
 import type {
   CatalogProject,
+  FullDesignSettings,
   PageDesignSettings,
   Product,
   ProductDisplaySettings,
+  ProductOverviewWorkspace,
+  WorkspaceOrientation,
+  WorkspacePageSize,
 } from './types.js';
 
 export const REFERENCE_RED = '#d9242b';
 export const A4_WIDTH_MM = 210;
 export const A4_HEIGHT_MM = 297;
+export const A3_WIDTH_MM = 297;
+export const A3_HEIGHT_MM = 420;
 export const MM_TO_PX = 96 / 25.4;
+
+export function getWorkspaceDimensionsMm(
+  pageSize: WorkspacePageSize,
+  orientation: WorkspaceOrientation,
+  customWidthMm?: number,
+  customHeightMm?: number
+): { widthMm: number; heightMm: number } {
+  const baseW =
+    pageSize === 'A3'
+      ? A3_WIDTH_MM
+      : pageSize === 'A4'
+        ? A4_WIDTH_MM
+        : customWidthMm || A3_WIDTH_MM;
+  const baseH =
+    pageSize === 'A3'
+      ? A3_HEIGHT_MM
+      : pageSize === 'A4'
+        ? A4_HEIGHT_MM
+        : customHeightMm || A3_HEIGHT_MM;
+
+  if (orientation === 'landscape') {
+    return {
+      widthMm: Math.max(baseW, baseH),
+      heightMm: Math.min(baseW, baseH),
+    };
+  }
+  return {
+    widthMm: Math.min(baseW, baseH),
+    heightMm: Math.max(baseW, baseH),
+  };
+}
+
+export function createDefaultWorkspace(
+  id: string,
+  name = 'UMCO Product Overview Sheet',
+  overrides: Partial<ProductOverviewWorkspace> = {}
+): ProductOverviewWorkspace {
+  const now = new Date().toISOString();
+  const pageSize = overrides.pageSize || 'A3';
+  const orientation = overrides.orientation || 'portrait';
+  const defaultCols =
+    pageSize === 'A3'
+      ? orientation === 'landscape'
+        ? 8
+        : 6
+      : orientation === 'landscape'
+        ? 5
+        : 4;
+
+  return {
+    id,
+    name,
+    pageSize,
+    orientation,
+    customWidthMm: overrides.customWidthMm ?? A3_WIDTH_MM,
+    customHeightMm: overrides.customHeightMm ?? A3_HEIGHT_MM,
+    layoutMode: overrides.layoutMode || 'cards',
+    pageDistribution: overrides.pageDistribution || 'single-page',
+    selectionMode: overrides.selectionMode || 'all',
+    selectedProductIds: overrides.selectedProductIds || [],
+    excludedProductIds: overrides.excludedProductIds || [],
+    duplicatedCards: overrides.duplicatedCards || [],
+    pageBackgrounds: overrides.pageBackgrounds || {},
+    ordering: {
+      mode: 'form-priority',
+      formPriority: [
+        'Cream',
+        'Gel',
+        'Ointment',
+        'Lotion',
+        'Spray',
+        'Drops',
+        'Solution',
+        'Syrup',
+        'Tablets',
+        'Capsules',
+      ],
+      categoryPriority: [
+        'Dermatology & Skin Care',
+        'Pediatric Skin Care',
+        'Anorectal & Proctology',
+        'Musculoskeletal & Analgesics',
+        'Oral & Dental Care',
+        'Gynecology & Intimate Care',
+      ],
+      secondarySort: 'productName',
+      manualProductIds: [],
+      ...(overrides.ordering || {}),
+    },
+    planningGrid: {
+      enabled: false,
+      showGuideLinesInEditor: true,
+      hideGuidesOnExport: true,
+      columns: defaultCols,
+      rows: 8,
+      horizontalGapMm: 2.5,
+      verticalGapMm: 2.5,
+      cellWidthMm: null,
+      cellHeightMm: null,
+      innerPaddingMm: 2,
+      cellAlign: 'stretch',
+      ...(overrides.planningGrid || {}),
+    },
+    design: {
+      backgroundMode: 'solid',
+      backgroundColor: '#ffffff',
+      backgroundImageUrl: '',
+      backgroundFit: 'cover',
+      backgroundOpacity: 1,
+      marginsMm: { top: 7, right: 7, bottom: 7, left: 7 },
+      showHeader: true,
+      headerTitle: 'منتجات يمكو فارم للعناية بالصحة والجلد — نظرة شاملة',
+      headerSubtitle: 'UMCO PHARM Complete Pharmaceutical Product Overview',
+      showLogo: true,
+      logoUrl: '',
+      logoPosition: 'left',
+      logoHeightMm: 11,
+      showFooter: true,
+      footerText:
+        "UMCO PHARM • Email: umco.medical@gmail.com • Hadda Zone - Sana'a - Yemen • Tel: +967-1414035",
+      syncWithFullDesign: false,
+      columns: defaultCols,
+      cardGapMm: 2.4,
+      cardPaddingMm: 2,
+      imageDetailsGapMm: 1.5,
+      imageHeightMm: pageSize === 'A3' ? 20 : 18,
+      imageWidthMm: null,
+      imagePosition: 'top',
+      imageFit: 'contain',
+      imageAlign: 'center',
+      imagePaddingMm: 1,
+      imageBoxBackgroundColor: 'transparent',
+      imageBoxBorderWidthPx: 0,
+      imageBoxBorderColor: '#e2e8f0',
+      imageBoxBorderRadiusMm: 1.5,
+      imageBoxShadow: 'none',
+      detailsWidthPct: 62,
+      cardMinHeightMm: null,
+      productNamePt: 9.5,
+      productNameWeight: '800',
+      arabicNamePt: 7.5,
+      arabicNameWeight: '700',
+      dosageFormPt: 7,
+      dosageFormWeight: '700',
+      ingredientsPt: 6.5,
+      ingredientQtyPt: 6.5,
+      ingredientsWeight: '600',
+      arabicDescPt: 7.2,
+      arabicDescWeight: '500',
+      arabicFontFamily: 'AbdoLineBold',
+      englishFontFamily: 'KabelUltraBT',
+      lineHeight: 1.32,
+      paragraphSpacingMm: 0.8,
+      englishDirection: 'ltr',
+      arabicDirection: 'rtl',
+      elementOrder: [
+        'productName',
+        'arabicName',
+        'dosageForm',
+        'ingredients',
+        'arabicDescription',
+      ],
+      textAlign: 'center',
+      titleColor: REFERENCE_RED,
+      dosageColor: '#b91c1c',
+      ingredientColor: '#111827',
+      arabicDescColor: '#1e293b',
+      textColor: '#111827',
+      cardBackgroundColor: '#ffffff',
+      cardBorderColor: '#cbd5e1',
+      accentColor: REFERENCE_RED,
+      borderWidthPx: 1,
+      borderRadiusMm: 2.5,
+      shadow: 'subtle',
+      showProductName: true,
+      showArabicName: true,
+      showDosageForm: true,
+      showIngredients: true,
+      showArabicDescription: true,
+      ...(overrides.design || {}),
+    },
+    cardOverrides: overrides.cardOverrides || {},
+    createdAt: overrides.createdAt || now,
+    updatedAt: overrides.updatedAt || now,
+  };
+}
+
+export const BUILTIN_WORKSPACE_PRESETS = [
+  {
+    id: 'ws-preset-umco-classic',
+    name: 'UMCO Classic',
+    description: 'Signature UMCO red titles, centered product images, and balanced multi-column cards.',
+    layoutMode: 'cards' as const,
+    isBuiltin: true,
+    design: {
+      imagePosition: 'top' as const,
+      cardBackgroundColor: '#ffffff',
+      cardBorderColor: '#cbd5e1',
+      titleColor: REFERENCE_RED,
+      dosageColor: '#b91c1c',
+      accentColor: REFERENCE_RED,
+      shadow: 'subtle' as const,
+      borderRadiusMm: 2.5,
+      productNamePt: 9.5,
+      arabicDescPt: 7.2,
+      cardPaddingMm: 2,
+      cardGapMm: 2.4,
+    },
+  },
+  {
+    id: 'ws-preset-compact',
+    name: 'Compact Products',
+    description: 'Tight spacing & concise cards designed to fit maximum UMCO items on one page cleanly.',
+    layoutMode: 'compact' as const,
+    isBuiltin: true,
+    design: {
+      imagePosition: 'top' as const,
+      imageHeightMm: 14,
+      cardPaddingMm: 1.4,
+      cardGapMm: 1.8,
+      imageDetailsGapMm: 0.9,
+      productNamePt: 8.5,
+      arabicNamePt: 6.8,
+      dosageFormPt: 6.2,
+      ingredientsPt: 5.8,
+      ingredientQtyPt: 5.8,
+      arabicDescPt: 6.5,
+      shadow: 'none' as const,
+      borderRadiusMm: 1.5,
+    },
+  },
+  {
+    id: 'ws-preset-image-focus',
+    name: 'Image Focus',
+    description: 'Side-by-side layout highlighting tall/large product packaging inside framed containers.',
+    layoutMode: 'image-details' as const,
+    isBuiltin: true,
+    design: {
+      imagePosition: 'side-by-side' as const,
+      imageHeightMm: 28,
+      imageBoxBackgroundColor: '#f8fafc',
+      imageBoxBorderWidthPx: 1,
+      imageBoxBorderColor: '#e2e8f0',
+      imageBoxBorderRadiusMm: 2,
+      imagePaddingMm: 2,
+      detailsWidthPct: 62,
+      textAlign: 'left' as const,
+      cardPaddingMm: 2.4,
+      shadow: 'medium' as const,
+    },
+  },
+  {
+    id: 'ws-preset-detailed',
+    name: 'Detailed Product Layout',
+    description: 'Grouped by pharmaceutical dosage form with prominent ingredients, concentrations, and Arabic notes.',
+    layoutMode: 'grouped-form' as const,
+    isBuiltin: true,
+    design: {
+      imagePosition: 'left' as const,
+      imageHeightMm: 24,
+      detailsWidthPct: 66,
+      productNamePt: 10.5,
+      ingredientsPt: 7.2,
+      ingredientQtyPt: 7.2,
+      arabicDescPt: 7.8,
+      lineHeight: 1.42,
+      textAlign: 'left' as const,
+      shadow: 'subtle' as const,
+    },
+  },
+];
 
 export function createDefaultDisplaySettings(
   overrides: Partial<ProductDisplaySettings> = {}
@@ -47,6 +324,34 @@ export function createDefaultDisplaySettings(
     elementOrder: ['productName', 'dosageForm', 'ingredients', 'arabicDescription'],
     hiddenElements: [],
     ...overrides,
+  };
+}
+
+export function createDefaultFullDesign(): FullDesignSettings {
+  return {
+    enabled: false,
+    fonts: {
+      unifiedFontFamily: '',
+      arabicGlobalFont: 'AbdoLineBold',
+      englishGlobalFont: 'KabelUltraBT',
+    },
+    fontSizes: {
+      productNamePt: 23,
+      mainHeadingPt: 22.5,
+      subHeadingPt: 11.5,
+      ingredientNamePt: 9.5,
+      ingredientQuantityPt: 9.5,
+      arabicDescriptionPt: 12,
+      otherTextPt: 9.2,
+      footerTextPt: 8.2,
+    },
+    colors: {
+      globalTextColor: '#111111',
+      productNameColor: REFERENCE_RED,
+      headingColor: REFERENCE_RED,
+      arabicTextColor: '#141414',
+      ingredientColor: '#111111',
+    },
   };
 }
 
@@ -209,6 +514,7 @@ export function createDefaultPageDesign(): PageDesignSettings {
       logoCustomUrl: '',
       heightMm: 22,
     },
+    fullDesign: createDefaultFullDesign(),
   };
 }
 

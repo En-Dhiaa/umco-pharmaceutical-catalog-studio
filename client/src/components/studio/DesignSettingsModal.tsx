@@ -1,32 +1,100 @@
-import React, { useRef, useState } from 'react';
-import { RotateCcw, Trash2, Upload, X } from 'lucide-react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { Check, RotateCcw, Sparkles, Trash2, Upload, X } from 'lucide-react';
 import { useCatalogStore } from '../../store/catalogStore';
-import type { BorderStyle, FontAsset } from '@shared/types';
+import { createDefaultFullDesign } from '@shared/defaults';
+import type { BorderStyle, FontAsset, FullDesignSettings } from '@shared/types';
+import { getA4PixelSize, isCoverPage } from '../../utils/layoutEngine';
+import { PharmaceuticalCatalogPage } from '../print/PharmaceuticalCatalogPage';
 
 export const DesignSettingsModal: React.FC = () => {
   const {
     project,
     assets,
     fonts,
+    activePageIndex,
     showDesignSettingsModal,
+    designSettingsTab,
+    setDesignSettingsTab,
     setShowDesignSettingsModal,
     updateDesign,
+    updateFullDesign,
     resetDesignToReference,
     uploadAssetFile,
     uploadFontFile,
     deleteFontById,
   } = useCatalogStore();
 
-  const [tab, setTab] = useState<
-    'background' | 'borders' | 'colors' | 'layout' | 'fonts'
-  >('background');
   const [fontRole, setFontRole] = useState<FontAsset['role']>('all');
   const [uploadingFont, setUploadingFont] = useState(false);
   const bgUploadRef = useRef<HTMLInputElement | null>(null);
   const fontUploadRef = useRef<HTMLInputElement | null>(null);
 
+  const savedFullDesign = useMemo(
+    () => project?.design.fullDesign ?? createDefaultFullDesign(),
+    [project?.design.fullDesign]
+  );
+
+  const [draftFullDesign, setDraftFullDesign] =
+    useState<FullDesignSettings>(savedFullDesign);
+  const [appliedBanner, setAppliedBanner] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (showDesignSettingsModal) {
+      setDraftFullDesign(structuredClone(savedFullDesign));
+      setAppliedBanner(null);
+    }
+  }, [showDesignSettingsModal, savedFullDesign]);
+
+  const previewPageInfo = useMemo(() => {
+    if (!project) return null;
+    const active = project.pages[activePageIndex];
+    if (active && !isCoverPage(active)) {
+      return { page: active, index: activePageIndex };
+    }
+    const firstProdIdx = project.pages.findIndex((p) => !isCoverPage(p));
+    if (firstProdIdx >= 0) {
+      return { page: project.pages[firstProdIdx], index: firstProdIdx };
+    }
+    return null;
+  }, [project, activePageIndex]);
+
   if (!showDesignSettingsModal || !project) return null;
   const d = project.design;
+  const tab = designSettingsTab;
+  const setTab = setDesignSettingsTab;
+
+  const livePreviewProject = {
+    ...project,
+    design: {
+      ...d,
+      fullDesign: draftFullDesign,
+    },
+  };
+  const { widthPx, heightPx } = getA4PixelSize();
+  const previewScale = 0.43;
+
+  const patchDraftFd = (patch: Partial<FullDesignSettings>) =>
+    setDraftFullDesign((prev) => ({ ...prev, ...patch }));
+  const patchDraftSizes = (
+    patch: Partial<FullDesignSettings['fontSizes']>
+  ) =>
+    setDraftFullDesign((prev) => ({
+      ...prev,
+      enabled: true,
+      fontSizes: { ...prev.fontSizes, ...patch },
+    }));
+  const patchDraftColors = (patch: Partial<FullDesignSettings['colors']>) =>
+    setDraftFullDesign((prev) => ({
+      ...prev,
+      enabled: true,
+      colors: { ...prev.colors, ...patch },
+    }));
+  const patchDraftFonts = (patch: Partial<FullDesignSettings['fonts']>) =>
+    setDraftFullDesign((prev) => ({
+      ...prev,
+      enabled: true,
+      fonts: { ...prev.fonts, ...patch },
+    }));
 
   const setColumnsBalanced = (
     changed: 'packageWidthPct' | 'detailsWidthPct' | 'alternativeWidthPct',
@@ -52,9 +120,17 @@ export const DesignSettingsModal: React.FC = () => {
       className="modal-backdrop"
       onClick={() => setShowDesignSettingsModal(false)}
     >
-      <div className="modal-card" onClick={(e) => e.stopPropagation()}>
+      <div
+        className="modal-card"
+        style={
+          tab === 'fullDesign'
+            ? { maxWidth: 1120, width: '96vw', maxHeight: '94vh' }
+            : undefined
+        }
+        onClick={(e) => e.stopPropagation()}
+      >
         <div className="modal-header">
-          <h2>Page Design Settings & Font Manager</h2>
+          <h2>Page Design Settings & Global Full Design</h2>
           <button
             className="btn btn-icon"
             onClick={() => setShowDesignSettingsModal(false)}
@@ -75,15 +151,17 @@ export const DesignSettingsModal: React.FC = () => {
         >
           {(
             [
+              ['fullDesign', 'Full Design – Global Typography & Colors'],
               ['background', 'Background'],
               ['borders', 'Borders'],
-              ['colors', 'Colors'],
+              ['colors', 'Page Palette'],
               ['layout', 'Layout & Columns'],
-              ['fonts', 'Typography & Fonts'],
+              ['fonts', 'Font Manager'],
             ] as const
           ).map(([id, label]) => (
             <button
               key={id}
+              data-testid={`design-tab-${id}`}
               className={`btn btn-sm ${tab === id ? 'btn-active' : ''}`}
               onClick={() => setTab(id)}
             >
@@ -93,6 +171,433 @@ export const DesignSettingsModal: React.FC = () => {
         </div>
 
         <div className="modal-body" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+          {tab === 'fullDesign' && (
+            <div
+              style={{
+                display: 'grid',
+                gridTemplateColumns: 'minmax(340px, 1.15fr) minmax(320px, 0.95fr)',
+                gap: 16,
+                alignItems: 'start',
+              }}
+            >
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+                <div
+                  className="prop-section"
+                  style={{
+                    background: draftFullDesign.enabled ? '#f0fdf4' : '#f8fafc',
+                    borderColor: draftFullDesign.enabled ? '#86efac' : '#e2e8f0',
+                  }}
+                >
+                  <label
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: 8,
+                      fontSize: 13,
+                      fontWeight: 800,
+                      cursor: 'pointer',
+                    }}
+                  >
+                    <input
+                      type="checkbox"
+                      data-testid="full-design-enabled-checkbox"
+                      checked={draftFullDesign.enabled}
+                      onChange={(e) =>
+                        patchDraftFd({ enabled: e.target.checked })
+                      }
+                    />
+                    <Sparkles size={15} color="#d9242b" />
+                    Enable Full Design (Global Control Across All Product Pages)
+                  </label>
+                  <div style={{ fontSize: 11.5, color: '#475569' }}>
+                    Applies unified typography, font sizes, and colors to every product page element that does not have an individual Custom Override enabled. Cover pages remain completely unaffected.
+                  </div>
+                </div>
+
+                {/* Global Font Sizes */}
+                <div className="prop-section">
+                  <div className="prop-section-title">
+                    Global Font Sizes (pt)
+                  </div>
+                  <div className="field-grid-2">
+                    <div className="field-row">
+                      <label className="field-label">Product Names (EN)</label>
+                      <input
+                        type="number"
+                        step="0.5"
+                        min={10}
+                        max={48}
+                        data-testid="fd-product-name-size"
+                        className="input"
+                        value={draftFullDesign.fontSizes.productNamePt}
+                        onChange={(e) =>
+                          patchDraftSizes({
+                            productNamePt: Number(e.target.value) || 23,
+                          })
+                        }
+                      />
+                    </div>
+                    <div className="field-row">
+                      <label className="field-label">Main Headings</label>
+                      <input
+                        type="number"
+                        step="0.5"
+                        min={10}
+                        max={48}
+                        data-testid="fd-main-heading-size"
+                        className="input"
+                        value={draftFullDesign.fontSizes.mainHeadingPt}
+                        onChange={(e) =>
+                          patchDraftSizes({
+                            mainHeadingPt: Number(e.target.value) || 22.5,
+                          })
+                        }
+                      />
+                    </div>
+                    <div className="field-row">
+                      <label className="field-label">Subheadings &amp; Dosage Form</label>
+                      <input
+                        type="number"
+                        step="0.5"
+                        min={7}
+                        max={28}
+                        data-testid="fd-subheading-size"
+                        className="input"
+                        value={draftFullDesign.fontSizes.subHeadingPt}
+                        onChange={(e) =>
+                          patchDraftSizes({
+                            subHeadingPt: Number(e.target.value) || 11.5,
+                          })
+                        }
+                      />
+                    </div>
+                    <div className="field-row">
+                      <label className="field-label">Arabic Descriptions &amp; Details</label>
+                      <input
+                        type="number"
+                        step="0.5"
+                        min={7}
+                        max={28}
+                        data-testid="fd-arabic-desc-size"
+                        className="input"
+                        value={draftFullDesign.fontSizes.arabicDescriptionPt}
+                        onChange={(e) =>
+                          patchDraftSizes({
+                            arabicDescriptionPt: Number(e.target.value) || 12,
+                          })
+                        }
+                      />
+                    </div>
+                    <div className="field-row">
+                      <label className="field-label">Active Ingredient Names</label>
+                      <input
+                        type="number"
+                        step="0.5"
+                        min={6}
+                        max={22}
+                        data-testid="fd-ingredient-name-size"
+                        className="input"
+                        value={draftFullDesign.fontSizes.ingredientNamePt}
+                        onChange={(e) =>
+                          patchDraftSizes({
+                            ingredientNamePt: Number(e.target.value) || 9.5,
+                          })
+                        }
+                      />
+                    </div>
+                    <div className="field-row">
+                      <label className="field-label">Concentrations &amp; Units</label>
+                      <input
+                        type="number"
+                        step="0.5"
+                        min={6}
+                        max={22}
+                        data-testid="fd-ingredient-qty-size"
+                        className="input"
+                        value={draftFullDesign.fontSizes.ingredientQuantityPt}
+                        onChange={(e) =>
+                          patchDraftSizes({
+                            ingredientQuantityPt: Number(e.target.value) || 9.5,
+                          })
+                        }
+                      />
+                    </div>
+                    <div className="field-row">
+                      <label className="field-label">Alternatives / Other Text</label>
+                      <input
+                        type="number"
+                        step="0.3"
+                        min={6}
+                        max={20}
+                        data-testid="fd-other-text-size"
+                        className="input"
+                        value={draftFullDesign.fontSizes.otherTextPt}
+                        onChange={(e) =>
+                          patchDraftSizes({
+                            otherTextPt: Number(e.target.value) || 9.2,
+                          })
+                        }
+                      />
+                    </div>
+                    <div className="field-row">
+                      <label className="field-label">Footer Contact Text</label>
+                      <input
+                        type="number"
+                        step="0.3"
+                        min={6}
+                        max={16}
+                        data-testid="fd-footer-text-size"
+                        className="input"
+                        value={draftFullDesign.fontSizes.footerTextPt}
+                        onChange={(e) =>
+                          patchDraftSizes({
+                            footerTextPt: Number(e.target.value) || 8.2,
+                          })
+                        }
+                      />
+                    </div>
+                  </div>
+                </div>
+
+                {/* Global Colors */}
+                <div className="prop-section">
+                  <div className="prop-section-title">
+                    Global Text Colors (Picker or HEX)
+                  </div>
+                  <div className="field-grid-2">
+                    {(
+                      [
+                        ['globalTextColor', 'General Text Color'],
+                        ['productNameColor', 'Product Names Color'],
+                        ['headingColor', 'Main & Subheadings Color'],
+                        ['arabicTextColor', 'Arabic Texts Color'],
+                        ['ingredientColor', 'Ingredients & Concentrations'],
+                      ] as const
+                    ).map(([key, label]) => (
+                      <div key={key} className="field-row">
+                        <label className="field-label">{label}</label>
+                        <div className="color-input-row">
+                          <input
+                            type="color"
+                            className="color-swatch"
+                            value={draftFullDesign.colors[key]}
+                            onChange={(e) =>
+                              patchDraftColors({ [key]: e.target.value })
+                            }
+                          />
+                          <input
+                            className="input"
+                            data-testid={`fd-color-${key}`}
+                            value={draftFullDesign.colors[key]}
+                            onChange={(e) =>
+                              patchDraftColors({ [key]: e.target.value })
+                            }
+                          />
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+
+                {/* Global Font Family Selection */}
+                <div className="prop-section">
+                  <div className="prop-section-title">
+                    Global Font Families (Arabic &amp; English Support)
+                  </div>
+                  <div className="field-grid-2">
+                    <div className="field-row">
+                      <label className="field-label">Global Arabic Font</label>
+                      <select
+                        className="select"
+                        data-testid="fd-arabic-font-select"
+                        value={draftFullDesign.fonts.arabicGlobalFont}
+                        onChange={(e) =>
+                          patchDraftFonts({ arabicGlobalFont: e.target.value })
+                        }
+                      >
+                        {fonts.map((f) => (
+                          <option key={f.id} value={f.family}>
+                            {f.name}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    <div className="field-row">
+                      <label className="field-label">Global English Font</label>
+                      <select
+                        className="select"
+                        data-testid="fd-english-font-select"
+                        value={draftFullDesign.fonts.englishGlobalFont}
+                        onChange={(e) =>
+                          patchDraftFonts({ englishGlobalFont: e.target.value })
+                        }
+                      >
+                        {fonts.map((f) => (
+                          <option key={f.id} value={f.family}>
+                            {f.name}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  </div>
+                  <div className="field-row">
+                    <label className="field-label">
+                      Unified Single Font Across All Texts (Optional Override)
+                    </label>
+                    <select
+                      className="select"
+                      data-testid="fd-unified-font-select"
+                      value={draftFullDesign.fonts.unifiedFontFamily || ''}
+                      onChange={(e) =>
+                        patchDraftFonts({ unifiedFontFamily: e.target.value })
+                      }
+                    >
+                      <option value="">
+                        Smart Bilingual Pairing (Use Arabic + English Fonts Above)
+                      </option>
+                      {fonts.map((f) => (
+                        <option key={f.id} value={f.family}>
+                          {f.name} ({f.family})
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+
+                {appliedBanner && (
+                  <div
+                    style={{
+                      background: '#f0fdf4',
+                      border: '1px solid #86efac',
+                      color: '#166534',
+                      borderRadius: 6,
+                      padding: '8px 10px',
+                      fontSize: 12,
+                      fontWeight: 600,
+                    }}
+                  >
+                    {appliedBanner}
+                  </div>
+                )}
+
+                <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                  <button
+                    type="button"
+                    data-testid="fd-apply-save-btn"
+                    className="btn btn-primary"
+                    onClick={() => {
+                      updateFullDesign({ ...draftFullDesign, enabled: true });
+                      setDraftFullDesign((p) => ({ ...p, enabled: true }));
+                      setAppliedBanner(
+                        'Saved Full Design & applied globally to all non-overridden catalog product pages.'
+                      );
+                    }}
+                  >
+                    <Check size={14} /> Apply &amp; Save to All Product Pages
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="fd-reset-overrides-btn"
+                    className="btn"
+                    onClick={() => {
+                      if (
+                        confirm(
+                          'Clear individual Custom Overrides on all products/header/footer so everything follows Full Design?'
+                        )
+                      ) {
+                        updateFullDesign(
+                          { ...draftFullDesign, enabled: true },
+                          { resetCustomOverrides: true }
+                        );
+                        setDraftFullDesign((p) => ({ ...p, enabled: true }));
+                        setAppliedBanner(
+                          'Cleared all individual custom overrides and applied Full Design universally.'
+                        );
+                      }
+                    }}
+                  >
+                    Reset Individual Overrides
+                  </button>
+                  <button
+                    type="button"
+                    className="btn"
+                    onClick={() => {
+                      setDraftFullDesign(structuredClone(savedFullDesign));
+                      setAppliedBanner(null);
+                    }}
+                  >
+                    Revert Draft
+                  </button>
+                </div>
+              </div>
+
+              {/* Right Column: Live Embedded A4 Preview */}
+              <div
+                style={{
+                  background: '#e2e8f0',
+                  borderRadius: 8,
+                  padding: 12,
+                  border: '1px solid #cbd5e1',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  alignItems: 'center',
+                  gap: 8,
+                  position: 'sticky',
+                  top: 0,
+                }}
+              >
+                <div
+                  style={{
+                    width: '100%',
+                    display: 'flex',
+                    justifyContent: 'space-between',
+                    fontSize: 11.5,
+                    fontWeight: 700,
+                    color: '#334155',
+                  }}
+                >
+                  <span>Live Preview (Before Saving)</span>
+                  <span>
+                    {draftFullDesign.enabled
+                      ? 'Global Preview ON'
+                      : 'Global Preview OFF'}
+                  </span>
+                </div>
+                {previewPageInfo ? (
+                  <div
+                    style={{
+                      width: `${widthPx * previewScale}px`,
+                      height: `${heightPx * previewScale}px`,
+                      overflow: 'hidden',
+                      boxShadow: '0 8px 24px rgba(15,23,42,0.2)',
+                      background: '#fff',
+                    }}
+                  >
+                    <div
+                      style={{
+                        width: `${widthPx}px`,
+                        height: `${heightPx}px`,
+                        transform: `scale(${previewScale})`,
+                        transformOrigin: 'top left',
+                      }}
+                    >
+                      <PharmaceuticalCatalogPage
+                        project={livePreviewProject}
+                        page={previewPageInfo.page}
+                        pageIndex={previewPageInfo.index}
+                        interactive={false}
+                      />
+                    </div>
+                  </div>
+                ) : (
+                  <div style={{ padding: 24, fontSize: 12, color: '#475569' }}>
+                    Add a product page to preview typography changes live.
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+
           {tab === 'background' && (
             <>
               <div className="field-row">

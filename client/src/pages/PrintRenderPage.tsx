@@ -41,6 +41,10 @@ export const PrintRenderPage: React.FC = () => {
         setProject(projectRes.project);
 
         await document.fonts.ready;
+        // Wait 2 animation frames so cell auto-fit & cover images finish layout before PDF capture
+        await new Promise<void>((resolve) =>
+          requestAnimationFrame(() => requestAnimationFrame(() => resolve()))
+        );
         if (!cancelled) setReady(true);
       } catch (err) {
         if (!cancelled) {

@@ -7,6 +7,10 @@ import {
   filterProducts,
   sortProducts,
 } from '../../utils/productFiltering';
+import {
+  computeBookPageDisplayNumber,
+  isCoverPage,
+} from '../../utils/layoutEngine';
 import type { ExportRequest } from '@shared/types';
 
 interface ExportModalProps {
@@ -82,6 +86,9 @@ export const ExportModal: React.FC<ExportModalProps> = ({
   const canTransparentPng =
     (format === 'png' || format === 'images-zip') &&
     project.design.background.mode === 'transparent';
+
+  const productPagesCount = project.pages.filter((p) => !isCoverPage(p)).length;
+  const coverCount = project.pages.length - productPagesCount;
 
   const handleExport = async () => {
     setExporting(true);
@@ -167,9 +174,12 @@ export const ExportModal: React.FC<ExportModalProps> = ({
             <div className="field-grid-2">
               {(
                 [
-                  ['book', `Full Book (${project.pages.length} pages / ${project.products.length} products)`],
+                  [
+                    'book',
+                    `Full Book (${productPagesCount} product pages${coverCount > 0 ? ` + ${coverCount} cover(s)` : ''})`,
+                  ],
                   ['filtered', `Filtered Products (${filteredProducts.length} / ${filteredSnapshot?.pages.length || 1} pages)`],
-                  ['current', `Current Page (Page ${activePageIndex + 1})`],
+                  ['current', `Current View (Slot ${activePageIndex + 1})`],
                   ['selected', 'Selected Pages'],
                   ['range', 'Custom Page Range'],
                 ] as const
@@ -225,7 +235,11 @@ export const ExportModal: React.FC<ExportModalProps> = ({
                           )
                         }
                       />
-                      Page {idx + 1}: {pg.name}
+                      {isCoverPage(pg)
+                        ? pg.pageType === 'front-cover'
+                          ? `Front Cover: ${pg.name}`
+                          : `Back Cover: ${pg.name}`
+                        : `Page ${computeBookPageDisplayNumber(project.pages, idx, project.design)}: ${pg.name}`}
                     </label>
                   );
                 })}

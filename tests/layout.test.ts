@@ -2,8 +2,17 @@ import { describe, expect, it } from 'vitest';
 import { createDemoProject } from '../shared/defaults.js';
 import {
   analyzePageLayout,
+  computeBookPageDisplayNumber,
   computePageDisplayNumber,
+  normalizeBookPageOrder,
 } from '../client/src/utils/layoutEngine.js';
+import {
+  resolveColumnHeadingStyles,
+  resolveFooterStyles,
+  resolveHeaderStyles,
+  resolveProductStyles,
+} from '../client/src/utils/fullDesignResolver.js';
+import { createDefaultFullDesign } from '../shared/defaults.js';
 import {
   buildFilteredProjectSnapshot,
   buildPagesFromOrderedProducts,
@@ -12,6 +21,17 @@ import {
   getAvailableFilters,
   sortProducts,
 } from '../client/src/utils/productFiltering.js';
+import {
+  buildWorkspaceLayoutPlan,
+  classifyWorkspaceExactForm,
+  getDynamicWorkspaceForms,
+  resolveOrderedWorkspaceDisplayItems,
+  resolveOrderedWorkspaceProducts,
+} from '../client/src/utils/workspaceEngine.js';
+import {
+  createDefaultWorkspace,
+  getWorkspaceDimensionsMm,
+} from '../shared/defaults.js';
 import type { Product } from '../shared/types.js';
 
 describe('Page Layout Engine & Automatic Page Numbering', () => {
@@ -150,5 +170,265 @@ describe('Page Layout Engine & Automatic Page Numbering', () => {
     expect(filteredSnap.pages).toHaveLength(1);
     // Saved project remains intact with all 6 products
     expect(proj.products).toHaveLength(6);
+  });
+
+  it('keeps Front Cover and Back Cover independent from product page numbering, organization, and Full Design overrides', () => {
+    const demo = createDemoProject();
+    const pagesWithCovers = normalizeBookPageOrder([
+      ...demo.pages,
+      {
+        id: 'cover-back',
+        name: 'Back Cover',
+        pageType: 'back-cover',
+        coverImage: {
+          url: '/api/assets/demo/adapalen-package.png',
+          fit: 'contain',
+          backgroundColor: '#ffffff',
+        },
+        placements: [],
+        pageNumberOverride: null,
+        designOverride: null,
+      },
+      {
+        id: 'cover-front',
+        name: 'Front Cover',
+        pageType: 'front-cover',
+        coverImage: {
+          url: '/api/assets/demo/mela-package.png',
+          fit: 'contain',
+          backgroundColor: '#ffffff',
+        },
+        placements: [],
+        pageNumberOverride: null,
+        designOverride: null,
+      },
+    ]);
+
+    expect(pagesWithCovers[0].pageType).toBe('front-cover');
+    expect(pagesWithCovers[1].pageType ?? 'product').toBe('product');
+    expect(pagesWithCovers[2].pageType).toBe('back-cover');
+
+    // Covers must not emit page numbers or increment product page numbering
+    expect(computeBookPageDisplayNumber(pagesWithCovers, 0, demo.design)).toBe('');
+    expect(computeBookPageDisplayNumber(pagesWithCovers, 1, demo.design)).toBe('01');
+    expect(computeBookPageDisplayNumber(pagesWithCovers, 2, demo.design)).toBe('');
+
+    // Rebuilding product pages preserves Front Cover at start and Back Cover at end
+    const reorganized = buildPagesFromOrderedProducts(demo.products, pagesWithCovers, 4);
+    expect(reorganized[0].id).toBe('cover-front');
+    expect(reorganized[reorganized.length - 1].id).toBe('cover-back');
+
+    // Filtered views never leak cover pages
+    const filtered = buildFilteredProjectSnapshot(
+      { ...demo, pages: reorganized },
+      demo.products.slice(0, 2)
+    );
+    expect(filtered.pages).toHaveLength(1);
+    expect(filtered.pages[0].pageType).toBe('product');
+
+    // Full Design resolution & reversible Custom Overrides
+    const prod = structuredClone(demo.products[0]);
+    const design = structuredClone(demo.design);
+    design.fullDesign = {
+      ...createDefaultFullDesign(),
+      enabled: true,
+      fonts: {
+        unifiedFontFamily: 'Cairo',
+        arabicGlobalFont: 'AbdoLineBold',
+        englishGlobalFont: 'KabelUltraBT',
+      },
+      fontSizes: {
+        productNamePt: 26,
+        mainHeadingPt: 25,
+        subHeadingPt: 13,
+        ingredientNamePt: 10.5,
+        ingredientQuantityPt: 8.5,
+        arabicDescriptionPt: 14,
+        otherTextPt: 11,
+        footerTextPt: 9,
+      },
+      colors: {
+        globalTextColor: '#1e293b',
+        productNameColor: '#0f766e',
+        headingColor: '#0369a1',
+        arabicTextColor: '#334155',
+        ingredientColor: '#4338ca',
+      },
+    };
+
+    const resolvedGlobal = resolveProductStyles(prod, design);
+    expect(resolvedGlobal.nameFontSizePt).toBe(26);
+    expect(resolvedGlobal.nameColor).toBe('#0f766e');
+    expect(resolvedGlobal.ingredientNameFontSizePt).toBe(10.5);
+    expect(resolvedGlobal.ingredientQtyFontSizePt).toBe(8.5);
+    expect(resolvedGlobal.arabicDescColor).toBe('#334155');
+    expect(resolvedGlobal.alternativeFontSizePt).toBe(11);
+    expect(resolvedGlobal.nameFontFamily).toBe('Cairo');
+    expect(resolveHeaderStyles(design).arabicColor).toBe('#0369a1');
+    expect(resolveColumnHeadingStyles(design).color).toBe('#1e293b');
+    expect(resolveFooterStyles(design).fontSizePt).toBe(9);
+
+    // Individual Custom Override isolates element cleanly
+    prod.displaySettings.nameColor = '#be123c';
+    prod.displaySettings.nameFontSizePt = 19;
+    prod.displaySettings.customOverrides = { productName: true };
+    const resolvedOverride = resolveProductStyles(prod, design);
+    expect(resolvedOverride.nameColor).toBe('#be123c');
+    expect(resolvedOverride.nameFontSizePt).toBe(19);
+    expect(resolvedOverride.arabicDescColor).toBe('#334155');
+
+    // Disabling Custom Override returns element automatically to Full Design
+    prod.displaySettings.customOverrides = { productName: false };
+    const resolvedReverted = resolveProductStyles(prod, design);
+    expect(resolvedReverted.nameColor).toBe('#0f766e');
+    expect(resolvedReverted.nameFontSizePt).toBe(26);
+  });
+});
+
+describe('Product Overview Workspace Engine', () => {
+  it('computes exact A3/A4 Portrait and Landscape print dimensions', () => {
+    expect(getWorkspaceDimensionsMm('A3', 'portrait')).toEqual({
+      widthMm: 297,
+      heightMm: 420,
+    });
+    expect(getWorkspaceDimensionsMm('A3', 'landscape')).toEqual({
+      widthMm: 420,
+      heightMm: 297,
+    });
+    expect(getWorkspaceDimensionsMm('A4', 'portrait')).toEqual({
+      widthMm: 210,
+      heightMm: 297,
+    });
+    expect(getWorkspaceDimensionsMm('A4', 'landscape')).toEqual({
+      widthMm: 297,
+      heightMm: 210,
+    });
+  });
+
+  it('keeps distinct pharmaceutical forms separate and sorts strictly by dynamic priority', () => {
+    const demo = createDemoProject();
+    // Add Ointment, Spray, Drops, Vaginal Cream, Oral Gel to verify distinct separation
+    const extraForms: Product[] = [
+      { ...demo.products[0], id: 'p-oint', productName: 'Z-OINT', dosageForm: 'OINTMENT' },
+      { ...demo.products[0], id: 'p-spray', productName: 'B-SPRAY', dosageForm: 'SPRAY' },
+      { ...demo.products[0], id: 'p-drops', productName: 'A-DROPS', dosageForm: 'DROPS' },
+      { ...demo.products[0], id: 'p-oral', productName: 'C-ORAL', dosageForm: 'ORAL GEL' },
+      { ...demo.products[0], id: 'p-vag', productName: 'D-VAG', dosageForm: 'VAGINAL CREAM' },
+    ];
+    demo.products.push(...extraForms);
+
+    const dynamicForms = getDynamicWorkspaceForms(demo.products);
+    expect(dynamicForms).toEqual(
+      expect.arrayContaining([
+        'Cream',
+        'Gel',
+        'Ointment',
+        'Spray',
+        'Drops',
+        'Oral Gel',
+        'Vaginal Cream',
+      ])
+    );
+
+    const ws = createDefaultWorkspace('ws-prio', 'Priority Test', {
+      pageSize: 'A3',
+      orientation: 'landscape',
+      selectionMode: 'all',
+    });
+    ws.ordering.mode = 'form-priority';
+    ws.ordering.formPriority = ['Gel', 'Drops', 'Cream', 'Ointment'];
+
+    const ordered = resolveOrderedWorkspaceProducts(demo, ws);
+    const orderedForms = ordered.map((p) => classifyWorkspaceExactForm(p));
+    // Gels come first, then Drops, then Creams, then Ointments!
+    expect(orderedForms.indexOf('Gel')).toBeLessThan(orderedForms.indexOf('Drops'));
+    expect(orderedForms.indexOf('Drops')).toBeLessThan(orderedForms.indexOf('Cream'));
+    expect(orderedForms.indexOf('Cream')).toBeLessThan(orderedForms.indexOf('Ointment'));
+  });
+
+  it('supports Include All Products vs Selected Products Only and preserves all products under capacity overflow', () => {
+    const demo = createDemoProject();
+    // Clone to 32 products on A4 portrait single-page to trigger readable scaling + capacity banner
+    const expanded: Product[] = [];
+    for (let i = 0; i < 8; i++) {
+      for (const p of demo.products) {
+        expanded.push({
+          ...p,
+          id: `${p.id}-${i}`,
+          productName: `${p.productName} ${i + 1}`,
+        });
+      }
+    }
+    demo.products = expanded;
+
+    const singleWs = createDefaultWorkspace('ws-cap', 'Single Sheet A4', {
+      pageSize: 'A4',
+      orientation: 'portrait',
+      pageDistribution: 'single-page',
+      selectionMode: 'all',
+    });
+
+    const singlePlan = buildWorkspaceLayoutPlan(demo, singleWs);
+    expect(singlePlan.products).toHaveLength(32);
+    expect(singlePlan.pages).toHaveLength(1);
+    expect(singlePlan.pages[0].products).toHaveLength(32);
+    expect(singlePlan.capacity.isOverflowingSinglePage).toBe(true);
+    expect(singlePlan.capacity.appliedScaleFactor).toBeGreaterThanOrEqual(0.56);
+    expect(singlePlan.capacity.suggestions.length).toBeGreaterThanOrEqual(3);
+
+    // Selected-only mode includes strictly chosen references
+    const selectedWs = createDefaultWorkspace('ws-sel', 'Selected Only', {
+      pageSize: 'A4',
+      orientation: 'landscape',
+      selectionMode: 'selected',
+      selectedProductIds: [expanded[0].id, expanded[3].id],
+    });
+    const selectedPlan = buildWorkspaceLayoutPlan(demo, selectedWs);
+    expect(selectedPlan.products.map((p) => p.id)).toEqual([
+      expanded[0].id,
+      expanded[3].id,
+    ]);
+
+    // Multi-page distribution splits all 32 products without dropping any
+    const multiWs = {
+      ...singleWs,
+      pageDistribution: 'multi-page' as const,
+    };
+    const multiPlan = buildWorkspaceLayoutPlan(demo, multiWs);
+    expect(multiPlan.pages.length).toBeGreaterThan(1);
+    const totalDistributed = multiPlan.pages.reduce(
+      (sum, pg) => sum + pg.products.length,
+      0
+    );
+    expect(totalDistributed).toBe(32);
+  });
+
+  it('handles Workspace display duplicates and non-destructive exclusions cleanly without altering original DB records', () => {
+    const demo = createDemoProject();
+    expect(demo.products).toHaveLength(4);
+    const p1 = demo.products[0];
+    const p2 = demo.products[1];
+
+    const ws = createDefaultWorkspace('ws-ops', 'Operations Test', {
+      selectionMode: 'all',
+      excludedProductIds: [p2.id],
+      duplicatedCards: [
+        { instanceId: 'wdup-001', productId: p1.id, insertAfterKey: p1.id },
+      ],
+    });
+
+    const items = resolveOrderedWorkspaceDisplayItems(demo, ws);
+    // 4 original - 1 excluded + 1 display duplicate = 4 display items, while demo.products stays strictly 4!
+    expect(demo.products).toHaveLength(4);
+    expect(items).toHaveLength(4);
+    expect(items.some((it) => it.product.id === p2.id)).toBe(false);
+    expect(items.filter((it) => it.product.id === p1.id)).toHaveLength(2);
+    expect(items.find((it) => it.isDuplicate)?.instanceKey).toBe('wdup-001');
+
+    // Restoring excluded product brings it back seamlessly
+    ws.excludedProductIds = [];
+    const restoredItems = resolveOrderedWorkspaceDisplayItems(demo, ws);
+    expect(restoredItems.some((it) => it.product.id === p2.id)).toBe(true);
+    expect(restoredItems).toHaveLength(5);
   });
 });

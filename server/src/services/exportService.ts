@@ -9,14 +9,27 @@ import {
   PORT,
   PUBLIC_CLIENT_URL,
 } from '../config.js';
-import type { CatalogProject, ExportRequest } from '../../../shared/types.js';
+import type {
+  CatalogProject,
+  ExportRequest,
+  ProductOverviewWorkspace,
+  WorkspaceExportRequest,
+} from '../../../shared/types.js';
+import { getWorkspaceDimensionsMm } from '../../../shared/defaults.js';
 
 interface SnapshotEntry {
   project: CatalogProject;
   expiresAt: number;
 }
 
+interface WorkspaceSnapshotEntry {
+  project: CatalogProject;
+  workspace: ProductOverviewWorkspace;
+  expiresAt: number;
+}
+
 const snapshotStore = new Map<string, SnapshotEntry>();
+const workspaceSnapshotStore = new Map<string, WorkspaceSnapshotEntry>();
 
 export function putExportSnapshot(project: CatalogProject): string {
   const now = Date.now();
@@ -39,6 +52,35 @@ export function getExportSnapshot(token: string): CatalogProject | null {
     return null;
   }
   return entry.project;
+}
+
+export function putWorkspaceExportSnapshot(
+  project: CatalogProject,
+  workspace: ProductOverviewWorkspace
+): string {
+  const now = Date.now();
+  for (const [k, v] of workspaceSnapshotStore.entries()) {
+    if (v.expiresAt < now) workspaceSnapshotStore.delete(k);
+  }
+  const token = uuidv4();
+  workspaceSnapshotStore.set(token, {
+    project,
+    workspace,
+    expiresAt: now + 5 * 60 * 1000,
+  });
+  return token;
+}
+
+export function getWorkspaceExportSnapshot(
+  token: string
+): { project: CatalogProject; workspace: ProductOverviewWorkspace } | null {
+  const entry = workspaceSnapshotStore.get(token);
+  if (!entry) return null;
+  if (entry.expiresAt < Date.now()) {
+    workspaceSnapshotStore.delete(token);
+    return null;
+  }
+  return { project: entry.project, workspace: entry.workspace };
 }
 
 export function parsePageRange(rangeStr: string, totalPages: number): number[] {
@@ -147,7 +189,21 @@ export async function runPlaywrightExport(
   request: ExportRequest,
   serverPort: number
 ): Promise<ExportOutput> {
-  const totalPages = project.pages.length;
+  // Always enforce canonical book order for Full Book export:
+  // 1) Front Cover (if present), 2) All Product Pages, 3) Back Cover (if present)
+  const frontCovers = project.pages.filter((p) => p.pageType === 'front-cover');
+  const backCovers = project.pages.filter((p) => p.pageType === 'back-cover');
+  const productPages = project.pages.filter(
+    (p) => p.pageType !== 'front-cover' && p.pageType !== 'back-cover'
+  );
+  const normalizedProject: CatalogProject =
+    request.scope === 'book'
+      ? { ...project, pages: [...frontCovers, ...productPages, ...backCovers] }
+      : request.scope === 'filtered'
+        ? { ...project, pages: productPages }
+        : project;
+
+  const totalPages = normalizedProject.pages.length;
   let pageIndices: number[] = [];
 
   if (request.scope === 'book') {
@@ -160,7 +216,7 @@ export async function runPlaywrightExport(
     pageIndices = [idx];
   } else if (request.scope === 'selected') {
     const idSet = new Set(request.selectedPageIds || []);
-    pageIndices = project.pages
+    pageIndices = normalizedProject.pages
       .map((pg, idx) => (idSet.has(pg.id) ? idx : -1))
       .filter((idx) => idx >= 0);
   } else if (request.scope === 'range') {
@@ -173,7 +229,7 @@ export async function runPlaywrightExport(
     throw new Error('No pages matched the selected export scope or page range.');
   }
 
-  const snapshotToken = putExportSnapshot(project);
+  const snapshotToken = putExportSnapshot(normalizedProject);
   const baseUrl = await resolveFrontendBaseUrl(serverPort);
   const oneBasedPages = pageIndices.map((i) => i + 1).join(',');
   const transparentBg = Boolean(
@@ -274,6 +330,148 @@ export async function runPlaywrightExport(
         omitBackground: imgExt === 'png' && transparentBg,
       });
       const pageNum = String(pageIndices[i] + 1).padStart(2, '0');
+      zip.file(`${safeBaseName}-page-${pageNum}.${imgExt}`, buf);
+    }
+    const zipBuffer = await zip.generateAsync({
+      type: 'nodebuffer',
+      compression: 'DEFLATE',
+      compressionOptions: { level: 6 },
+    });
+    return {
+      buffer: zipBuffer,
+      mimeType: 'application/zip',
+      fileName: `${safeBaseName}-pages-${imgExt}.zip`,
+      pageCount: count,
+    };
+  } finally {
+    await browser.close();
+  }
+}
+
+export async function runWorkspacePlaywrightExport(
+  project: CatalogProject,
+  workspace: ProductOverviewWorkspace,
+  request: WorkspaceExportRequest,
+  serverPort: number
+): Promise<{
+  buffer: Buffer;
+  mimeType: string;
+  fileName: string;
+  pageCount: number;
+}> {
+  const baseUrl = await resolveFrontendBaseUrl(serverPort);
+  const snapshotToken = putWorkspaceExportSnapshot(project, workspace);
+
+  const transparentBg = Boolean(
+    request.transparentBackground &&
+      (request.format === 'png' || request.format === 'images-zip')
+  );
+
+  const pageIndex = Math.max(0, request.currentPageIndex ?? 0);
+  const targetUrl = `${baseUrl}/print-workspace/${encodeURIComponent(project.id)}/${encodeURIComponent(workspace.id)}?snapshot=${encodeURIComponent(snapshotToken)}&scope=${encodeURIComponent(request.scope)}&pageIndex=${encodeURIComponent(String(pageIndex))}&transparent=${transparentBg ? '1' : '0'}`;
+
+  const safeBaseName =
+    (request.fileName || workspace.name || project.name || 'umco-workspace')
+      .replace(/[^a-zA-Z0-9\u0600-\u06FF_-]+/g, '_')
+      .replace(/^_+|_+$/g, '') || 'umco-workspace';
+
+  const { widthMm, heightMm } = getWorkspaceDimensionsMm(
+    workspace.pageSize,
+    workspace.orientation,
+    workspace.customWidthMm,
+    workspace.customHeightMm
+  );
+  const cssWidthPx = Math.ceil((widthMm * 96) / 25.4);
+  const cssHeightPx = Math.ceil((heightMm * 96) / 25.4);
+
+  const isImageExport = request.format !== 'pdf';
+  const browser = await launchBrowser();
+
+  try {
+    const context = await browser.newContext({
+      viewport: {
+        width: Math.max(960, cssWidthPx + 80),
+        height: Math.max(1200, cssHeightPx + 80),
+      },
+      deviceScaleFactor: isImageExport ? 3.125 : 1,
+    });
+    const page = await context.newPage();
+
+    await page.goto(targetUrl, { waitUntil: 'networkidle', timeout: 60000 });
+    await page.waitForSelector('[data-print-ready="true"]', { timeout: 30000 });
+
+    await page.evaluate(async () => {
+      await document.fonts.ready;
+      const imgs = Array.from(document.querySelectorAll('img'));
+      await Promise.all(
+        imgs.map((img) => {
+          if (img.complete) return Promise.resolve();
+          return new Promise<void>((resolve) => {
+            img.addEventListener('load', () => resolve(), { once: true });
+            img.addEventListener('error', () => resolve(), { once: true });
+          });
+        })
+      );
+      await new Promise((r) =>
+        requestAnimationFrame(() => requestAnimationFrame(r))
+      );
+    });
+
+    const pageElements = page.locator('.workspace-print-page');
+    const count = await pageElements.count();
+    if (count === 0) {
+      throw new Error('No printable workspace pages rendered for export.');
+    }
+
+    if (request.format === 'pdf') {
+      await page.emulateMedia({ media: 'print' });
+      const pdfBuffer = await page.pdf({
+        width: `${widthMm}mm`,
+        height: `${heightMm}mm`,
+        printBackground: true,
+        preferCSSPageSize: true,
+        margin: { top: '0mm', right: '0mm', bottom: '0mm', left: '0mm' },
+      });
+      return {
+        buffer: Buffer.from(pdfBuffer),
+        mimeType: 'application/pdf',
+        fileName: `${safeBaseName}.pdf`,
+        pageCount: count,
+      };
+    }
+
+    const jpgQuality = Math.max(
+      50,
+      Math.min(100, request.jpgQuality ?? 92)
+    );
+
+    if (count === 1 && (request.format === 'png' || request.format === 'jpg')) {
+      const el = pageElements.first();
+      const imgBuffer = await el.screenshot({
+        type: request.format === 'jpg' ? 'jpeg' : 'png',
+        quality: request.format === 'jpg' ? jpgQuality : undefined,
+        omitBackground: request.format === 'png' && transparentBg,
+      });
+      const ext = request.format === 'jpg' ? 'jpg' : 'png';
+      return {
+        buffer: Buffer.from(imgBuffer),
+        mimeType: request.format === 'jpg' ? 'image/jpeg' : 'image/png',
+        fileName: `${safeBaseName}-page-${String(pageIndex + 1).padStart(2, '0')}.${ext}`,
+        pageCount: 1,
+      };
+    }
+
+    const zip = new JSZip();
+    const imgExt = request.format === 'jpg' ? 'jpg' : 'png';
+    const startIdx = request.scope === 'current' ? pageIndex : 0;
+    for (let i = 0; i < count; i++) {
+      const el = pageElements.nth(i);
+      const buf = await el.screenshot({
+        type: imgExt === 'jpg' ? 'jpeg' : 'png',
+        quality: imgExt === 'jpg' ? jpgQuality : undefined,
+        omitBackground: imgExt === 'png' && transparentBg,
+      });
+      const pageNum = String(startIdx + i + 1).padStart(2, '0');
       zip.file(`${safeBaseName}-page-${pageNum}.${imgExt}`, buf);
     }
     const zipBuffer = await zip.generateAsync({

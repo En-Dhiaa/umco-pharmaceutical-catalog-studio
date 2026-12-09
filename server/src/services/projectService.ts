@@ -9,6 +9,7 @@ import type {
   CatalogProject,
   PageDesignSettings,
   Product,
+  ProductOverviewWorkspace,
   ProjectSummary,
 } from '../../../shared/types.js';
 import { insertProjectTree } from '../db/database.js';
@@ -52,6 +53,7 @@ interface PageRow {
   placements_json: string;
   page_number_override: string | null;
   design_override_json: string | null;
+  page_meta_json?: string;
   locked: number;
 }
 
@@ -103,6 +105,15 @@ export function getProject(db: DatabaseSync, id: string): CatalogProject | null 
     .prepare('SELECT * FROM pages WHERE project_id = ? ORDER BY page_order ASC')
     .all(id) as unknown as PageRow[];
 
+  const workspaceRows = db
+    .prepare(
+      'SELECT config_json FROM workspaces WHERE project_id = ? ORDER BY sort_order ASC'
+    )
+    .all(id) as Array<{ config_json: string }>;
+  const workspaces: ProductOverviewWorkspace[] = workspaceRows.map(
+    (wr) => JSON.parse(wr.config_json) as ProductOverviewWorkspace
+  );
+
   const products: Product[] = productRows.map((pr) => {
     const meta = pr.metadata_json
       ? (JSON.parse(pr.metadata_json) as Partial<Product>)
@@ -125,16 +136,28 @@ export function getProject(db: DatabaseSync, id: string): CatalogProject | null 
     };
   });
 
-  const pages: CatalogPage[] = pageRows.map((pg) => ({
-    id: pg.id,
-    name: pg.name,
-    placements: JSON.parse(pg.placements_json),
-    pageNumberOverride: pg.page_number_override,
-    designOverride: pg.design_override_json
-      ? JSON.parse(pg.design_override_json)
-      : null,
-    locked: Boolean(pg.locked),
-  }));
+  const pages: CatalogPage[] = pageRows.map((pg) => {
+    const pageMeta = pg.page_meta_json
+      ? (JSON.parse(pg.page_meta_json) as Pick<
+          CatalogPage,
+          'pageType' | 'coverImage'
+        >)
+      : {};
+    return {
+      id: pg.id,
+      name: pg.name,
+      ...(pageMeta.pageType ? { pageType: pageMeta.pageType } : {}),
+      ...(pageMeta.coverImage !== undefined
+        ? { coverImage: pageMeta.coverImage }
+        : {}),
+      placements: JSON.parse(pg.placements_json),
+      pageNumberOverride: pg.page_number_override,
+      designOverride: pg.design_override_json
+        ? JSON.parse(pg.design_override_json)
+        : null,
+      locked: Boolean(pg.locked),
+    };
+  });
 
   const projectMeta = row.project_meta_json
     ? (JSON.parse(row.project_meta_json) as Pick<
@@ -152,6 +175,7 @@ export function getProject(db: DatabaseSync, id: string): CatalogProject | null 
     design: JSON.parse(row.design_json) as PageDesignSettings,
     products,
     pages,
+    workspaces,
     ...(projectMeta.unmatchedPdfAlternatives !== undefined
       ? { unmatchedPdfAlternatives: projectMeta.unmatchedPdfAlternatives }
       : {}),
@@ -246,6 +270,7 @@ export function saveProject(
 
     db.prepare('DELETE FROM products WHERE project_id = ?').run(updated.id);
     db.prepare('DELETE FROM pages WHERE project_id = ?').run(updated.id);
+    db.prepare('DELETE FROM workspaces WHERE project_id = ?').run(updated.id);
 
     const insertProduct = db.prepare(`
       INSERT INTO products (
@@ -289,10 +314,14 @@ export function saveProject(
     });
 
     const insertPage = db.prepare(`
-      INSERT INTO pages (id, project_id, page_order, name, placements_json, page_number_override, design_override_json, locked)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+      INSERT INTO pages (id, project_id, page_order, name, placements_json, page_number_override, design_override_json, page_meta_json, locked)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
     `);
     updated.pages.forEach((pg, idx) => {
+      const pageMeta = {
+        pageType: pg.pageType,
+        coverImage: pg.coverImage,
+      };
       insertPage.run(
         pg.id,
         updated.id,
@@ -301,7 +330,24 @@ export function saveProject(
         JSON.stringify(pg.placements),
         pg.pageNumberOverride,
         pg.designOverride ? JSON.stringify(pg.designOverride) : null,
+        JSON.stringify(pageMeta),
         pg.locked ? 1 : 0
+      );
+    });
+
+    const insertWorkspace = db.prepare(`
+      INSERT INTO workspaces (id, project_id, sort_order, name, config_json, created_at, updated_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?)
+    `);
+    (updated.workspaces || []).forEach((ws, idx) => {
+      insertWorkspace.run(
+        ws.id,
+        updated.id,
+        idx,
+        ws.name,
+        JSON.stringify({ ...ws, updatedAt: now }),
+        ws.createdAt,
+        now
       );
     });
 
@@ -357,6 +403,39 @@ export function duplicateProject(
     })),
   }));
 
+  const workspaces = (source.workspaces || []).map((ws) => {
+    const nextOverrides: typeof ws.cardOverrides = {};
+    for (const [k, v] of Object.entries(ws.cardOverrides || {})) {
+      nextOverrides[prodIdMap.get(k) || k] = v;
+    }
+    return {
+      ...ws,
+      id: `ws-${uuidv4().slice(0, 8)}`,
+      selectedProductIds: ws.selectedProductIds.map(
+        (pid) => prodIdMap.get(pid) || pid
+      ),
+      excludedProductIds: (ws.excludedProductIds || []).map(
+        (pid) => prodIdMap.get(pid) || pid
+      ),
+      duplicatedCards: (ws.duplicatedCards || []).map((dup) => ({
+        ...dup,
+        productId: prodIdMap.get(dup.productId) || dup.productId,
+        insertAfterKey: dup.insertAfterKey
+          ? prodIdMap.get(dup.insertAfterKey) || dup.insertAfterKey
+          : undefined,
+      })),
+      cardOverrides: nextOverrides,
+      ordering: {
+        ...ws.ordering,
+        manualProductIds: ws.ordering.manualProductIds.map(
+          (pid) => prodIdMap.get(pid) || pid
+        ),
+      },
+      createdAt: now,
+      updatedAt: now,
+    };
+  });
+
   const duplicated: CatalogProject = {
     ...source,
     id: newId,
@@ -364,6 +443,7 @@ export function duplicateProject(
     isDemo: false,
     products,
     pages,
+    workspaces,
     createdAt: now,
     updatedAt: now,
   };

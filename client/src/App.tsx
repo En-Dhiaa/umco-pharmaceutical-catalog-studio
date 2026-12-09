@@ -3,6 +3,7 @@ import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
 import { StudioPage } from './pages/StudioPage';
 import { BookPreviewPage } from './pages/BookPreviewPage';
 import { PrintRenderPage } from './pages/PrintRenderPage';
+import { PrintWorkspacePage } from './pages/PrintWorkspacePage';
 
 export const App: React.FC = () => {
   return (
@@ -12,6 +13,10 @@ export const App: React.FC = () => {
         <Route path="/studio/:projectId?" element={<StudioPage />} />
         <Route path="/preview/:projectId" element={<BookPreviewPage />} />
         <Route path="/print/:projectId" element={<PrintRenderPage />} />
+        <Route
+          path="/print-workspace/:projectId/:workspaceId"
+          element={<PrintWorkspacePage />}
+        />
         <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>
     </BrowserRouter>

@@ -7,7 +7,10 @@ import { CLIENT_DIST_DIR } from './config.js';
 import { createProjectsRouter } from './routes/projects.js';
 import { createAssetsRouter } from './routes/assets.js';
 import { createFontsRouter } from './routes/fonts.js';
-import { createTemplatesRouter } from './routes/templates.js';
+import {
+  createTemplatesRouter,
+  createWorkspacePresetsRouter,
+} from './routes/templates.js';
 import { createExportRouter } from './routes/export.js';
 import { createImportRouter } from './routes/import.js';
 
@@ -28,6 +31,7 @@ export function createApp(
   app.use('/api/assets', createAssetsRouter(db));
   app.use('/api/fonts', createFontsRouter(db));
   app.use('/api/templates', createTemplatesRouter(db));
+  app.use('/api/workspace-presets', createWorkspacePresetsRouter(db));
   app.use('/api/export', createExportRouter(db, getServerPort));
   app.use('/api/import', createImportRouter(db));
 

@@ -8,8 +8,11 @@ import type {
   PdfAlternativesImportMeta,
   PdfImportComparisonRow,
   Product,
+  ProductOverviewWorkspace,
   ProjectSummary,
   UnmatchedPdfAlternative,
+  WorkspaceDesignPreset,
+  WorkspaceExportRequest,
 } from '@shared/types';
 
 async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
@@ -84,6 +87,11 @@ export const api = {
       `/api/export/snapshot/${encodeURIComponent(token)}`
     ),
 
+  getWorkspaceExportSnapshot: (token: string) =>
+    requestJson<{ project: CatalogProject; workspace: ProductOverviewWorkspace }>(
+      `/api/export/workspace-snapshot/${encodeURIComponent(token)}`
+    ),
+
   listAssets: (category?: string) =>
     requestJson<{ assets: AssetItem[] }>(
       category
@@ -156,6 +164,27 @@ export const api = {
       { method: 'DELETE' }
     ),
 
+  listWorkspacePresets: () =>
+    requestJson<{ presets: WorkspaceDesignPreset[] }>('/api/workspace-presets'),
+
+  saveWorkspacePreset: (payload: {
+    name: string;
+    description: string;
+    layoutMode: WorkspaceDesignPreset['layoutMode'];
+    design: WorkspaceDesignPreset['design'];
+  }) =>
+    requestJson<{ preset: WorkspaceDesignPreset }>('/api/workspace-presets', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    }),
+
+  deleteWorkspacePreset: (id: string) =>
+    requestJson<{ deleted: boolean }>(
+      `/api/workspace-presets/${encodeURIComponent(id)}`,
+      { method: 'DELETE' }
+    ),
+
   exportCatalog: async (
     payload: ExportRequest
   ): Promise<{ blob: Blob; fileName: string; pageCount: number }> => {
@@ -174,6 +203,27 @@ export const api = {
     const fileName = headerName
       ? decodeURIComponent(headerName)
       : `umco-catalog.${payload.format === 'pdf' ? 'pdf' : payload.format === 'jpg' ? 'jpg' : 'png'}`;
+    return { blob, fileName, pageCount };
+  },
+
+  exportWorkspace: async (
+    payload: WorkspaceExportRequest
+  ): Promise<{ blob: Blob; fileName: string; pageCount: number }> => {
+    const res = await fetch('/api/export/workspace', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      throw new Error(err?.error || `Workspace export failed (${res.status})`);
+    }
+    const blob = await res.blob();
+    const headerName = res.headers.get('X-Export-Filename');
+    const pageCount = Number(res.headers.get('X-Export-Pages') || 1);
+    const fileName = headerName
+      ? decodeURIComponent(headerName)
+      : `umco-workspace.${payload.format === 'pdf' ? 'pdf' : payload.format === 'jpg' ? 'jpg' : payload.format === 'images-zip' ? 'zip' : 'png'}`;
     return { blob, fileName, pageCount };
   },
 

@@ -39,8 +39,10 @@ import type {
   ElementKey,
   LeaderStyle,
   Product,
+  ProductCustomOverrideKey,
 } from '@shared/types';
 import { useCatalogStore } from '../../store/catalogStore';
+import { isCoverPage } from '../../utils/layoutEngine';
 
 const DOSAGE_PRESETS = [
   'CREAM',
@@ -441,10 +443,87 @@ export const ProductInspector: React.FC<ProductInspectorProps> = ({
     );
   }, [product.alternatives]);
 
-  const patchDisplay = (patch: Partial<typeof ds>) => {
+  const patchDisplay = (
+    patch: Partial<typeof ds>,
+    autoEnableOverrideKey?: ProductCustomOverrideKey
+  ) => {
+    const fdEnabled = Boolean(project?.design.fullDesign?.enabled);
+    const nextOverrides =
+      fdEnabled && autoEnableOverrideKey
+        ? { ...(ds.customOverrides || {}), [autoEnableOverrideKey]: true }
+        : ds.customOverrides;
     updateProduct(product.id, {
-      displaySettings: { ...ds, ...patch },
+      displaySettings: {
+        ...ds,
+        ...patch,
+        ...(nextOverrides !== undefined ? { customOverrides: nextOverrides } : {}),
+      },
     });
+  };
+
+  const fdEnabled = Boolean(project?.design.fullDesign?.enabled);
+  const toggleCustomOverride = (
+    key: ProductCustomOverrideKey,
+    enabled: boolean
+  ) => {
+    updateProduct(product.id, {
+      displaySettings: {
+        ...ds,
+        customOverrides: { ...(ds.customOverrides || {}), [key]: enabled },
+      },
+    });
+  };
+
+  const renderOverridePill = (key: ProductCustomOverrideKey, label: string) => {
+    if (!fdEnabled) return null;
+    const isOverridden = Boolean(ds.customOverrides?.[key]);
+    return (
+      <div
+        style={{
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          gap: 6,
+          padding: '4px 7px',
+          borderRadius: 5,
+          background: isOverridden ? '#fef3c7' : '#eff6ff',
+          border: `1px solid ${isOverridden ? '#fcd34d' : '#bfdbfe'}`,
+          fontSize: 11,
+          marginBottom: 4,
+        }}
+      >
+        <label
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            gap: 5,
+            cursor: 'pointer',
+            fontWeight: 600,
+            color: isOverridden ? '#92400e' : '#1e40af',
+          }}
+        >
+          <input
+            type="checkbox"
+            data-testid={`override-toggle-${key}`}
+            checked={isOverridden}
+            onChange={(e) => toggleCustomOverride(key, e.target.checked)}
+          />
+          {isOverridden
+            ? `${label}: Custom Override`
+            : `${label}: Following Full Design`}
+        </label>
+        {isOverridden && (
+          <button
+            type="button"
+            className="btn btn-sm"
+            style={{ height: 20, padding: '0 6px', fontSize: 10 }}
+            onClick={() => toggleCustomOverride(key, false)}
+          >
+            Use Full Design
+          </button>
+        )}
+      </div>
+    );
   };
 
   const handleIngredientDrag = (e: DragEndEvent) => {
@@ -686,13 +765,15 @@ export const ProductInspector: React.FC<ProductInspectorProps> = ({
                 className="input"
                 value={ds.arabicDescFontSizePt}
                 onChange={(e) =>
-                  patchDisplay({
-                    arabicDescFontSizePt: Number(e.target.value) || 11.5,
-                  })
+                  patchDisplay(
+                    { arabicDescFontSizePt: Number(e.target.value) || 11.5 },
+                    'arabicDescription'
+                  )
                 }
               />
             </div>
           </div>
+          {renderOverridePill('arabicDescription', 'Arabic Description Style')}
 
           <div
             style={{
@@ -896,9 +977,11 @@ export const ProductInspector: React.FC<ProductInspectorProps> = ({
             </div>
           </div>
 
+          {renderOverridePill('ingredients', 'Ingredient Names Style')}
+          {renderOverridePill('ingredientQuantity', 'Quantities & Units Style')}
           <div className="field-grid-2">
             <div className="field-row">
-              <label className="field-label">Font Size (pt)</label>
+              <label className="field-label">Name Size (pt)</label>
               <input
                 type="number"
                 step="0.5"
@@ -907,9 +990,27 @@ export const ProductInspector: React.FC<ProductInspectorProps> = ({
                 className="input"
                 value={ds.ingredientFontSizePt}
                 onChange={(e) =>
-                  patchDisplay({
-                    ingredientFontSizePt: Number(e.target.value) || 9.5,
-                  })
+                  patchDisplay(
+                    { ingredientFontSizePt: Number(e.target.value) || 9.5 },
+                    'ingredients'
+                  )
+                }
+              />
+            </div>
+            <div className="field-row">
+              <label className="field-label">Qty &amp; Unit Size (pt)</label>
+              <input
+                type="number"
+                step="0.5"
+                min={5}
+                max={20}
+                className="input"
+                value={ds.ingredientQtyFontSizePt ?? ds.ingredientFontSizePt}
+                onChange={(e) =>
+                  patchDisplay(
+                    { ingredientQtyFontSizePt: Number(e.target.value) || 9.5 },
+                    'ingredientQuantity'
+                  )
                 }
               />
             </div>
@@ -927,6 +1028,26 @@ export const ProductInspector: React.FC<ProductInspectorProps> = ({
                   })
                 }
               />
+            </div>
+            <div className="field-row">
+              <label className="field-label">Text Color</label>
+              <div className="color-input-row">
+                <input
+                  type="color"
+                  className="color-swatch"
+                  value={ds.ingredientColor}
+                  onChange={(e) =>
+                    patchDisplay({ ingredientColor: e.target.value }, 'ingredients')
+                  }
+                />
+                <input
+                  className="input"
+                  value={ds.ingredientColor}
+                  onChange={(e) =>
+                    patchDisplay({ ingredientColor: e.target.value }, 'ingredients')
+                  }
+                />
+              </div>
             </div>
           </div>
         </div>
@@ -1086,6 +1207,7 @@ export const ProductInspector: React.FC<ProductInspectorProps> = ({
             </SortableContext>
           </DndContext>
 
+          {renderOverridePill('alternatives', 'Alternatives Text Style')}
           <div className="field-grid-3" style={{ marginTop: 4 }}>
             <div className="field-row">
               <label className="field-label">Size (pt)</label>
@@ -1097,9 +1219,21 @@ export const ProductInspector: React.FC<ProductInspectorProps> = ({
                 className="input"
                 value={ds.alternativeFontSizePt}
                 onChange={(e) =>
-                  patchDisplay({
-                    alternativeFontSizePt: Number(e.target.value) || 9.2,
-                  })
+                  patchDisplay(
+                    { alternativeFontSizePt: Number(e.target.value) || 9.2 },
+                    'alternatives'
+                  )
+                }
+              />
+            </div>
+            <div className="field-row">
+              <label className="field-label">Color</label>
+              <input
+                type="color"
+                className="color-swatch"
+                value={ds.alternativeColor}
+                onChange={(e) =>
+                  patchDisplay({ alternativeColor: e.target.value }, 'alternatives')
                 }
               />
             </div>
@@ -1390,6 +1524,7 @@ export const ProductInspector: React.FC<ProductInspectorProps> = ({
           </div>
 
           {/* Colors & Sizes */}
+          {renderOverridePill('productName', 'Product Name Style')}
           <div className="field-grid-2">
             <div className="field-row">
               <label className="field-label">Name Color</label>
@@ -1398,12 +1533,16 @@ export const ProductInspector: React.FC<ProductInspectorProps> = ({
                   type="color"
                   className="color-swatch"
                   value={ds.nameColor}
-                  onChange={(e) => patchDisplay({ nameColor: e.target.value })}
+                  onChange={(e) =>
+                    patchDisplay({ nameColor: e.target.value }, 'productName')
+                  }
                 />
                 <input
                   className="input"
                   value={ds.nameColor}
-                  onChange={(e) => patchDisplay({ nameColor: e.target.value })}
+                  onChange={(e) =>
+                    patchDisplay({ nameColor: e.target.value }, 'productName')
+                  }
                 />
               </div>
             </div>
@@ -1417,12 +1556,16 @@ export const ProductInspector: React.FC<ProductInspectorProps> = ({
                 className="input"
                 value={ds.nameFontSizePt}
                 onChange={(e) =>
-                  patchDisplay({ nameFontSizePt: Number(e.target.value) || 23 })
+                  patchDisplay(
+                    { nameFontSizePt: Number(e.target.value) || 23 },
+                    'productName'
+                  )
                 }
               />
             </div>
           </div>
 
+          {renderOverridePill('dosageForm', 'Dosage Form Style')}
           <div className="field-grid-2">
             <div className="field-row">
               <label className="field-label">Dosage Color</label>
@@ -1431,12 +1574,16 @@ export const ProductInspector: React.FC<ProductInspectorProps> = ({
                   type="color"
                   className="color-swatch"
                   value={ds.dosageColor}
-                  onChange={(e) => patchDisplay({ dosageColor: e.target.value })}
+                  onChange={(e) =>
+                    patchDisplay({ dosageColor: e.target.value }, 'dosageForm')
+                  }
                 />
                 <input
                   className="input"
                   value={ds.dosageColor}
-                  onChange={(e) => patchDisplay({ dosageColor: e.target.value })}
+                  onChange={(e) =>
+                    patchDisplay({ dosageColor: e.target.value }, 'dosageForm')
+                  }
                 />
               </div>
             </div>
@@ -1450,21 +1597,25 @@ export const ProductInspector: React.FC<ProductInspectorProps> = ({
                 className="input"
                 value={ds.dosageFontSizePt}
                 onChange={(e) =>
-                  patchDisplay({
-                    dosageFontSizePt: Number(e.target.value) || 11.5,
-                  })
+                  patchDisplay(
+                    { dosageFontSizePt: Number(e.target.value) || 11.5 },
+                    'dosageForm'
+                  )
                 }
               />
             </div>
           </div>
 
+          {renderOverridePill('fonts', 'Custom Font Family')}
           <div className="field-grid-2">
             <div className="field-row">
               <label className="field-label">Product Name Font</label>
               <select
                 className="select"
                 value={ds.nameFontFamily || 'KabelUltraBT'}
-                onChange={(e) => patchDisplay({ nameFontFamily: e.target.value })}
+                onChange={(e) =>
+                  patchDisplay({ nameFontFamily: e.target.value }, 'fonts')
+                }
               >
                 {fonts.map((f) => (
                   <option key={f.id} value={f.family}>
@@ -1479,7 +1630,10 @@ export const ProductInspector: React.FC<ProductInspectorProps> = ({
                 className="select"
                 value={ds.arabicDescFontFamily || 'AbdoLineBold'}
                 onChange={(e) =>
-                  patchDisplay({ arabicDescFontFamily: e.target.value })
+                  patchDisplay(
+                    { arabicDescFontFamily: e.target.value },
+                    'fonts'
+                  )
                 }
               >
                 {fonts.map((f) => (
@@ -1552,11 +1706,13 @@ export const ProductInspector: React.FC<ProductInspectorProps> = ({
                   movePlacementToPage(pageId, placementId, e.target.value)
                 }
               >
-                {project.pages.map((pg, idx) => (
-                  <option key={pg.id} value={pg.id}>
-                    Page {idx + 1}: {pg.name}
-                  </option>
-                ))}
+                {project.pages
+                  .filter((pg) => !isCoverPage(pg))
+                  .map((pg, idx) => (
+                    <option key={pg.id} value={pg.id}>
+                      Page {idx + 1}: {pg.name}
+                    </option>
+                  ))}
               </select>
             </div>
           )}

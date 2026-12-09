@@ -8,6 +8,7 @@ import {
   ensureStorageDirectories,
 } from '../config.js';
 import {
+  BUILTIN_WORKSPACE_PRESETS,
   createDefaultPageDesign,
   createDemoProject,
 } from '../../../shared/defaults.js';
@@ -215,6 +216,7 @@ function initSchema(db: DatabaseSync): void {
       placements_json TEXT NOT NULL DEFAULT '[]',
       page_number_override TEXT,
       design_override_json TEXT,
+      page_meta_json TEXT NOT NULL DEFAULT '{}',
       locked INTEGER NOT NULL DEFAULT 0,
       FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE CASCADE
     );
@@ -254,6 +256,27 @@ function initSchema(db: DatabaseSync): void {
       is_builtin INTEGER NOT NULL DEFAULT 0,
       created_at TEXT NOT NULL
     );
+
+    CREATE TABLE IF NOT EXISTS workspaces (
+      id TEXT PRIMARY KEY,
+      project_id TEXT NOT NULL,
+      sort_order INTEGER NOT NULL DEFAULT 0,
+      name TEXT NOT NULL,
+      config_json TEXT NOT NULL,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL,
+      FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE CASCADE
+    );
+
+    CREATE TABLE IF NOT EXISTS workspace_presets (
+      id TEXT PRIMARY KEY,
+      name TEXT NOT NULL,
+      description TEXT NOT NULL DEFAULT '',
+      layout_mode TEXT NOT NULL,
+      design_json TEXT NOT NULL,
+      is_builtin INTEGER NOT NULL DEFAULT 0,
+      created_at TEXT NOT NULL
+    );
   `);
 
   // Safe schema migration for existing DB files lacking metadata_json / project_meta_json
@@ -269,6 +292,13 @@ function initSchema(db: DatabaseSync): void {
   }>;
   if (!prodCols.some((c) => c.name === 'metadata_json')) {
     db.exec(`ALTER TABLE products ADD COLUMN metadata_json TEXT NOT NULL DEFAULT '{}'`);
+  }
+
+  const pageCols = db.prepare('PRAGMA table_info(pages)').all() as Array<{
+    name: string;
+  }>;
+  if (!pageCols.some((c) => c.name === 'page_meta_json')) {
+    db.exec(`ALTER TABLE pages ADD COLUMN page_meta_json TEXT NOT NULL DEFAULT '{}'`);
   }
 }
 
@@ -352,6 +382,22 @@ function seedDefaults(db: DatabaseSync): void {
     now
   );
 
+  // Seed built-in Workspace Design Presets
+  const upsertWsPreset = db.prepare(`
+    INSERT OR REPLACE INTO workspace_presets (id, name, description, layout_mode, design_json, is_builtin, created_at)
+    VALUES (?, ?, ?, ?, ?, 1, ?)
+  `);
+  for (const preset of BUILTIN_WORKSPACE_PRESETS) {
+    upsertWsPreset.run(
+      preset.id,
+      preset.name,
+      preset.description,
+      preset.layoutMode,
+      JSON.stringify(preset.design),
+      now
+    );
+  }
+
   // Seed demo project if no projects exist
   const countRow = db.prepare('SELECT COUNT(*) as cnt FROM projects').get() as {
     cnt: number;
@@ -430,10 +476,14 @@ export function insertProjectTree(
     });
 
     const insertPage = db.prepare(`
-      INSERT INTO pages (id, project_id, page_order, name, placements_json, page_number_override, design_override_json, locked)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+      INSERT INTO pages (id, project_id, page_order, name, placements_json, page_number_override, design_override_json, page_meta_json, locked)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
     `);
     project.pages.forEach((pg, idx) => {
+      const pageMeta = {
+        pageType: pg.pageType,
+        coverImage: pg.coverImage,
+      };
       insertPage.run(
         pg.id,
         project.id,
@@ -442,7 +492,24 @@ export function insertProjectTree(
         JSON.stringify(pg.placements),
         pg.pageNumberOverride,
         pg.designOverride ? JSON.stringify(pg.designOverride) : null,
+        JSON.stringify(pageMeta),
         pg.locked ? 1 : 0
+      );
+    });
+
+    const insertWorkspace = db.prepare(`
+      INSERT INTO workspaces (id, project_id, sort_order, name, config_json, created_at, updated_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?)
+    `);
+    (project.workspaces || []).forEach((ws, idx) => {
+      insertWorkspace.run(
+        ws.id,
+        project.id,
+        idx,
+        ws.name,
+        JSON.stringify(ws),
+        ws.createdAt,
+        ws.updatedAt
       );
     });
 

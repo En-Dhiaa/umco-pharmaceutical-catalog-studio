@@ -59,10 +59,21 @@ function collectReferencedAssetUrls(project: CatalogProject): string[] {
     urls.add(project.design.footer.logoCustomUrl);
   }
   for (const pg of project.pages) {
+    if (pg.coverImage?.url) urls.add(pg.coverImage.url);
     const ov = pg.designOverride;
     if (ov?.background?.imageUrl) urls.add(ov.background.imageUrl);
     if (ov?.header?.logoAssetUrl) urls.add(ov.header.logoAssetUrl);
     if (ov?.footer?.logoCustomUrl) urls.add(ov.footer.logoCustomUrl);
+  }
+  for (const ws of project.workspaces || []) {
+    if (ws.design.backgroundImageUrl) urls.add(ws.design.backgroundImageUrl);
+    if (ws.design.logoUrl) urls.add(ws.design.logoUrl);
+    for (const pageBg of Object.values(ws.pageBackgrounds || {})) {
+      if (pageBg.backgroundImageUrl) urls.add(pageBg.backgroundImageUrl);
+    }
+    for (const ov of Object.values(ws.cardOverrides || {})) {
+      if (ov.overrideImageUrl) urls.add(ov.overrideImageUrl);
+    }
   }
   return Array.from(urls);
 }
@@ -371,6 +382,12 @@ export async function importProjectArchive(
   const pages = projectData.pages.map((pg) => ({
     ...pg,
     id: `page-${uuidv4().slice(0, 8)}`,
+    coverImage: pg.coverImage
+      ? {
+          ...pg.coverImage,
+          url: remapUrl(pg.coverImage.url),
+        }
+      : pg.coverImage,
     placements: pg.placements.map((pl) => ({
       ...pl,
       placementId: `plc-${uuidv4().slice(0, 8)}`,
@@ -407,6 +424,56 @@ export async function importProjectArchive(
       : null,
   }));
 
+  const workspaces = (projectData.workspaces || []).map((ws) => {
+    const nextOverrides: typeof ws.cardOverrides = {};
+    for (const [k, v] of Object.entries(ws.cardOverrides || {})) {
+      const mappedKey = prodIdMap.get(k) || k;
+      nextOverrides[mappedKey] = {
+        ...v,
+        overrideImageUrl: v.overrideImageUrl ? remapUrl(v.overrideImageUrl) : v.overrideImageUrl,
+      };
+    }
+    const nextPageBgs: typeof ws.pageBackgrounds = {};
+    for (const [pgKey, bg] of Object.entries(ws.pageBackgrounds || {})) {
+      nextPageBgs[pgKey] = {
+        ...bg,
+        backgroundImageUrl: remapUrl(bg.backgroundImageUrl),
+      };
+    }
+    return {
+      ...ws,
+      id: `ws-${uuidv4().slice(0, 8)}`,
+      selectedProductIds: ws.selectedProductIds.map(
+        (pid) => prodIdMap.get(pid) || pid
+      ),
+      excludedProductIds: (ws.excludedProductIds || []).map(
+        (pid) => prodIdMap.get(pid) || pid
+      ),
+      duplicatedCards: (ws.duplicatedCards || []).map((dup) => ({
+        ...dup,
+        productId: prodIdMap.get(dup.productId) || dup.productId,
+        insertAfterKey: dup.insertAfterKey
+          ? prodIdMap.get(dup.insertAfterKey) || dup.insertAfterKey
+          : undefined,
+      })),
+      pageBackgrounds: nextPageBgs,
+      cardOverrides: nextOverrides,
+      ordering: {
+        ...ws.ordering,
+        manualProductIds: ws.ordering.manualProductIds.map(
+          (pid) => prodIdMap.get(pid) || pid
+        ),
+      },
+      design: {
+        ...ws.design,
+        backgroundImageUrl: remapUrl(ws.design.backgroundImageUrl),
+        logoUrl: remapUrl(ws.design.logoUrl),
+      },
+      createdAt: now,
+      updatedAt: now,
+    };
+  });
+
   const importedProject: CatalogProject = {
     ...projectData,
     id: newProjectId,
@@ -429,6 +496,7 @@ export async function importProjectArchive(
     },
     products,
     pages,
+    workspaces,
     createdAt: now,
     updatedAt: now,
   };

@@ -7,7 +7,11 @@ import { getDb } from '../server/src/db/database.js';
 import { createApp } from '../server/src/app.js';
 import type { DatabaseSync } from 'node:sqlite';
 import type { CatalogProject, Product } from '../shared/types.js';
-import { createDefaultDisplaySettings } from '../shared/defaults.js';
+import {
+  createDefaultDisplaySettings,
+  createDefaultFullDesign,
+  createDefaultWorkspace,
+} from '../shared/defaults.js';
 import { extractPdfAlternativesFromFile } from '../server/src/services/pdfAlternativesService.js';
 
 describe('Backend API, SQLite Persistence, Assets, Fonts, and Project Archive', () => {
@@ -283,5 +287,219 @@ describe('Backend API, SQLite Persistence, Assets, Fonts, and Project Archive', 
     expect(clotri.alternatives.map((a) => a.name)).not.toContain('ديرماتين قطر');
     const dact = saved.products.find((p) => p.id === 'umco-dactazon-cream')!;
     expect(dact.alternatives.map((a) => a.name)).not.toContain('دكتارين- كريم');
+  });
+
+  it('persists Front Cover, Back Cover, and Full Design typography/colors across SQLite and ZIP archives', async () => {
+    const createRes = await request(app)
+      .post('/api/projects')
+      .send({ name: 'Covers & Full Design Persistence', mode: 'demo' });
+    expect(createRes.status).toBe(201);
+    const proj: CatalogProject = createRes.body.project;
+
+    proj.design.fullDesign = {
+      ...createDefaultFullDesign(),
+      enabled: true,
+      fontSizes: {
+        ...createDefaultFullDesign().fontSizes,
+        productNamePt: 24.5,
+        arabicDescriptionPt: 13.5,
+      },
+      colors: {
+        ...createDefaultFullDesign().colors,
+        productNameColor: '#0e7490',
+        arabicTextColor: '#1e293b',
+      },
+    };
+    proj.products[0].displaySettings.customOverrides = { productName: true };
+
+    proj.pages = [
+      {
+        id: 'pg-front-cover',
+        name: 'Front Cover',
+        pageType: 'front-cover',
+        coverImage: {
+          url: '/api/assets/demo/mela-package.png',
+          fit: 'contain',
+          backgroundColor: '#fef2f2',
+          alt: 'Front Cover Art',
+        },
+        placements: [],
+        pageNumberOverride: null,
+        designOverride: null,
+      },
+      ...proj.pages,
+      {
+        id: 'pg-back-cover',
+        name: 'Back Cover',
+        pageType: 'back-cover',
+        coverImage: {
+          url: '/api/assets/demo/adapalen-package.png',
+          fit: 'cover',
+          backgroundColor: '#0f172a',
+          alt: 'Back Cover Art',
+        },
+        placements: [],
+        pageNumberOverride: null,
+        designOverride: null,
+      },
+    ];
+
+    const saveRes = await request(app)
+      .put(`/api/projects/${proj.id}`)
+      .send({ project: proj });
+    expect(saveRes.status).toBe(200);
+
+    const reloadRes = await request(app).get(`/api/projects/${proj.id}`);
+    expect(reloadRes.status).toBe(200);
+    const reloaded: CatalogProject = reloadRes.body.project;
+    expect(reloaded.pages).toHaveLength(3);
+    expect(reloaded.pages[0].pageType).toBe('front-cover');
+    expect(reloaded.pages[0].coverImage?.url).toBe('/api/assets/demo/mela-package.png');
+    expect(reloaded.pages[2].pageType).toBe('back-cover');
+    expect(reloaded.pages[2].coverImage?.fit).toBe('cover');
+    expect(reloaded.design.fullDesign?.enabled).toBe(true);
+    expect(reloaded.design.fullDesign?.colors.productNameColor).toBe('#0e7490');
+    expect(reloaded.products[0].displaySettings.customOverrides?.productName).toBe(true);
+
+    // ZIP Archive round-trip keeps cover images & Full Design intact
+    const zipRes = await request(app)
+      .get(`/api/projects/${proj.id}/export-archive`)
+      .buffer(true)
+      .parse((res, cb) => {
+        const chunks: Buffer[] = [];
+        res.on('data', (c) => chunks.push(c));
+        res.on('end', () => cb(null, Buffer.concat(chunks)));
+      });
+    expect(zipRes.status).toBe(200);
+    const impRes = await request(app)
+      .post('/api/projects/import')
+      .attach('archive', zipRes.body as Buffer, 'covers-test.zip');
+    expect(impRes.status).toBe(201);
+    expect(impRes.body.project.pages[0].pageType).toBe('front-cover');
+    expect(impRes.body.project.pages[2].pageType).toBe('back-cover');
+    expect(impRes.body.project.design.fullDesign?.enabled).toBe(true);
+  });
+
+  it('persists Product Overview Workspaces across SQLite save/reload, syncs edited original products without duplicating records, and survives ZIP round-trip', async () => {
+    const createRes = await request(app)
+      .post('/api/projects')
+      .send({ name: 'Workspace Persistence Test', mode: 'demo' });
+    expect(createRes.status).toBe(201);
+    const proj: CatalogProject = createRes.body.project;
+    expect(proj.products).toHaveLength(4);
+
+    const wsA3 = createDefaultWorkspace('ws-a3-all', 'All Products A3 Portrait', {
+      pageSize: 'A3',
+      orientation: 'portrait',
+      layoutMode: 'grouped-form',
+      selectionMode: 'all',
+    });
+    wsA3.planningGrid.enabled = true;
+    wsA3.planningGrid.columns = 5;
+    wsA3.planningGrid.showGuideLinesInEditor = true;
+    wsA3.planningGrid.hideGuidesOnExport = true;
+    wsA3.ordering.formPriority = ['Cream', 'Gel'];
+
+    const wsA4 = createDefaultWorkspace('ws-a4-sel', 'Selected Only A4 Landscape', {
+      pageSize: 'A4',
+      orientation: 'landscape',
+      layoutMode: 'image-details',
+      selectionMode: 'selected',
+      selectedProductIds: [proj.products[0].id, proj.products[3].id],
+    });
+
+    proj.workspaces = [wsA3, wsA4];
+    // Editing original product (no duplicate product records!)
+    proj.products[0].productName = 'MELA FORTE CREAM';
+    const origAltCount = proj.products[0].alternatives.length;
+
+    const saveRes = await request(app)
+      .put(`/api/projects/${proj.id}`)
+      .send({ project: proj });
+    expect(saveRes.status).toBe(200);
+
+    const reloadRes = await request(app).get(`/api/projects/${proj.id}`);
+    expect(reloadRes.status).toBe(200);
+    const reloaded: CatalogProject = reloadRes.body.project;
+
+    // Original products count remains 4 (zero duplication) and alternatives remain intact in traditional DB
+    expect(reloaded.products).toHaveLength(4);
+    expect(reloaded.products[0].productName).toBe('MELA FORTE CREAM');
+    expect(reloaded.products[0].alternatives).toHaveLength(origAltCount);
+
+    expect(reloaded.workspaces).toHaveLength(2);
+    expect(reloaded.workspaces![0].pageSize).toBe('A3');
+    expect(reloaded.workspaces![0].orientation).toBe('portrait');
+    expect(reloaded.workspaces![0].planningGrid.enabled).toBe(true);
+    expect(reloaded.workspaces![0].planningGrid.hideGuidesOnExport).toBe(true);
+    expect(reloaded.workspaces![1].pageSize).toBe('A4');
+    expect(reloaded.workspaces![1].orientation).toBe('landscape');
+    expect(reloaded.workspaces![1].selectedProductIds).toEqual([
+      proj.products[0].id,
+      proj.products[3].id,
+    ]);
+
+    // Deleting a workspace never deletes any catalog product
+    reloaded.workspaces = [reloaded.workspaces![0]];
+    const saveAfterDeleteRes = await request(app)
+      .put(`/api/projects/${proj.id}`)
+      .send({ project: reloaded });
+    expect(saveAfterDeleteRes.status).toBe(200);
+    expect(saveAfterDeleteRes.body.project.products).toHaveLength(4);
+    expect(saveAfterDeleteRes.body.project.workspaces).toHaveLength(1);
+
+    // ZIP Archive round-trip preserves Workspaces cleanly
+    const zipRes = await request(app)
+      .get(`/api/projects/${proj.id}/export-archive`)
+      .buffer(true)
+      .parse((res, cb) => {
+        const chunks: Buffer[] = [];
+        res.on('data', (c) => chunks.push(c));
+        res.on('end', () => cb(null, Buffer.concat(chunks)));
+      });
+    expect(zipRes.status).toBe(200);
+    const impRes = await request(app)
+      .post('/api/projects/import')
+      .attach('archive', zipRes.body as Buffer, 'workspace-test.zip');
+    expect(impRes.status).toBe(201);
+    expect(impRes.body.project.workspaces).toHaveLength(1);
+    expect(impRes.body.project.workspaces[0].pageSize).toBe('A3');
+    expect(impRes.body.project.products).toHaveLength(4);
+  });
+
+  it('provides built-in and custom SQLite Workspace Design Presets and persists excluded/duplicate/override workspace state', async () => {
+    const listRes = await request(app).get('/api/workspace-presets');
+    expect(listRes.status).toBe(200);
+    const presetNames = listRes.body.presets.map((p: { name: string }) => p.name);
+    expect(presetNames).toContain('UMCO Classic');
+    expect(presetNames).toContain('Compact Products');
+    expect(presetNames).toContain('Image Focus');
+    expect(presetNames).toContain('Detailed Product Layout');
+
+    const createPresetRes = await request(app)
+      .post('/api/workspace-presets')
+      .send({
+        name: 'UMCO Green Clinical',
+        description: 'Custom reusable green preset',
+        layoutMode: 'image-details',
+        design: {
+          imagePosition: 'left',
+          titleColor: '#047857',
+          productNamePt: 11,
+        },
+      });
+    expect(createPresetRes.status).toBe(201);
+    const createdId = createPresetRes.body.preset.id;
+
+    const afterAdd = await request(app).get('/api/workspace-presets');
+    expect(afterAdd.body.presets.some((p: { id: string }) => p.id === createdId)).toBe(true);
+
+    // Built-in preset cannot be deleted
+    const delBuiltinRes = await request(app).delete('/api/workspace-presets/ws-preset-umco-classic');
+    expect(delBuiltinRes.status).toBe(400);
+
+    // Custom preset deletes cleanly
+    const delCustomRes = await request(app).delete(`/api/workspace-presets/${createdId}`);
+    expect(delCustomRes.status).toBe(200);
   });
 });

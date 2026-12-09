@@ -75,6 +75,17 @@ export const elementKeySchema = z.enum([
   'arabicDescription',
 ]);
 
+export const productCustomOverrideKeySchema = z.enum([
+  'productName',
+  'productNameArabic',
+  'dosageForm',
+  'ingredients',
+  'ingredientQuantity',
+  'arabicDescription',
+  'alternatives',
+  'fonts',
+]);
+
 export const productDisplaySettingsSchema = z.object({
   uppercaseName: z.boolean(),
   nameColor: z.string(),
@@ -92,6 +103,8 @@ export const productDisplaySettingsSchema = z.object({
   showIngredients: z.boolean(),
   ingredientFontSizePt: z.number().min(6).max(24),
   ingredientColor: z.string(),
+  ingredientQtyFontSizePt: z.number().min(5).max(24).optional(),
+  ingredientQtyColor: z.string().optional(),
   ingredientLeaderStyle: z.enum(['dotted', 'dashed', 'solid', 'none']),
   ingredientLeaderColor: z.string(),
   ingredientRowGapPx: z.number().min(0).max(20),
@@ -108,6 +121,9 @@ export const productDisplaySettingsSchema = z.object({
   alternativeLineHeight: z.number().min(0.9).max(2.5),
   elementOrder: z.array(elementKeySchema).min(1),
   hiddenElements: z.array(elementKeySchema),
+  customOverrides: z
+    .record(productCustomOverrideKeySchema, z.boolean())
+    .optional(),
 });
 
 export const productSchema = z.object({
@@ -206,6 +222,7 @@ export const headerConfigSchema = z.object({
   heightMm: z.number(),
   marginTopMm: z.number(),
   marginBottomMm: z.number(),
+  useCustomOverride: z.boolean().optional(),
 });
 
 export const columnHeadingConfigSchema = z.object({
@@ -220,6 +237,7 @@ export const columnHeadingConfigSchema = z.object({
   lineWidthPx: z.number(),
   heightMm: z.number(),
   archRadiusMm: z.number(),
+  useCustomOverride: z.boolean().optional(),
 });
 
 export const footerConfigSchema = z.object({
@@ -251,6 +269,33 @@ export const footerConfigSchema = z.object({
   logoBadgeColor: z.string(),
   logoCustomUrl: z.string(),
   heightMm: z.number(),
+  useCustomOverride: z.boolean().optional(),
+});
+
+export const fullDesignSettingsSchema = z.object({
+  enabled: z.boolean(),
+  fonts: z.object({
+    unifiedFontFamily: z.string().optional(),
+    arabicGlobalFont: z.string(),
+    englishGlobalFont: z.string(),
+  }),
+  fontSizes: z.object({
+    productNamePt: z.number().min(6).max(72),
+    mainHeadingPt: z.number().min(8).max(72),
+    subHeadingPt: z.number().min(6).max(36),
+    ingredientNamePt: z.number().min(5).max(24),
+    ingredientQuantityPt: z.number().min(5).max(24),
+    arabicDescriptionPt: z.number().min(6).max(32),
+    otherTextPt: z.number().min(5).max(24),
+    footerTextPt: z.number().min(5).max(20),
+  }),
+  colors: z.object({
+    globalTextColor: z.string(),
+    productNameColor: z.string(),
+    headingColor: z.string(),
+    arabicTextColor: z.string(),
+    ingredientColor: z.string(),
+  }),
 });
 
 export const pageDesignSettingsSchema = z.object({
@@ -309,11 +354,22 @@ export const pageDesignSettingsSchema = z.object({
   header: headerConfigSchema,
   columnHeadings: columnHeadingConfigSchema,
   footer: footerConfigSchema,
+  fullDesign: fullDesignSettingsSchema.optional(),
+});
+
+export const coverImageConfigSchema = z.object({
+  url: z.string(),
+  assetId: z.string().optional(),
+  fit: z.enum(['contain', 'cover']),
+  backgroundColor: z.string(),
+  alt: z.string().optional(),
 });
 
 export const catalogPageSchema = z.object({
   id: z.string().min(1),
   name: z.string(),
+  pageType: z.enum(['product', 'front-cover', 'back-cover']).optional(),
+  coverImage: coverImageConfigSchema.nullable().optional(),
   placements: z.array(placementSchema),
   pageNumberOverride: z.string().nullable(),
   designOverride: z.custom<PageDesignOverride | null>((v) => v === null || typeof v === 'object'),
@@ -351,6 +407,199 @@ export const pdfAlternativesImportMetaSchema = z.object({
   unmatchedCount: z.number().int(),
 });
 
+export const workspacePlanningGridSchema = z.object({
+  enabled: z.boolean(),
+  showGuideLinesInEditor: z.boolean(),
+  hideGuidesOnExport: z.boolean(),
+  columns: z.number().int().min(1).max(16),
+  rows: z.number().int().min(1).max(24),
+  horizontalGapMm: z.number().min(0).max(30),
+  verticalGapMm: z.number().min(0).max(30),
+  cellWidthMm: z.number().min(10).max(400).nullable(),
+  cellHeightMm: z.number().min(10).max(400).nullable(),
+  innerPaddingMm: z.number().min(0).max(20),
+  cellAlign: z.enum(['start', 'center', 'stretch']),
+});
+
+export const workspaceOrderingConfigSchema = z.object({
+  mode: z.enum(['form-priority', 'category-priority', 'manual']),
+  formPriority: z.array(z.string()),
+  categoryPriority: z.array(z.string()),
+  secondarySort: z.enum([
+    'productName',
+    'therapeuticCategory',
+    'dosageForm',
+    'originalOrder',
+  ]),
+  manualProductIds: z.array(z.string()),
+});
+
+export const workspaceCardElementKeySchema = z.enum([
+  'productName',
+  'arabicName',
+  'dosageForm',
+  'ingredients',
+  'arabicDescription',
+]);
+
+export const workspaceImagePositionSchema = z.enum([
+  'top',
+  'bottom',
+  'left',
+  'right',
+  'side-by-side',
+]);
+
+export const workspacePageBackgroundSchema = z.object({
+  backgroundMode: z.enum(['solid', 'image', 'transparent']),
+  backgroundColor: z.string(),
+  backgroundImageUrl: z.string(),
+  backgroundFit: z.enum(['contain', 'cover']),
+  backgroundOpacity: z.number().min(0).max(1),
+});
+
+export const workspaceDuplicateItemSchema = z.object({
+  instanceId: z.string().min(1),
+  productId: z.string().min(1),
+  insertAfterKey: z.string().optional(),
+});
+
+export const workspaceCardOverrideSchema = z.object({
+  widthSpan: z.number().int().min(1).max(4).optional(),
+  heightMm: z.number().min(12).max(300).nullable().optional(),
+  customOverrideEnabled: z.boolean().optional(),
+  locked: z.boolean().optional(),
+  imagePosition: workspaceImagePositionSchema.optional(),
+  overrideImageUrl: z.string().optional(),
+  imageWidthMm: z.number().min(6).max(160).nullable().optional(),
+  imageHeightMm: z.number().min(6).max(160).nullable().optional(),
+  imageFit: z.enum(['contain', 'cover']).optional(),
+  imagePaddingMm: z.number().min(0).max(20).nullable().optional(),
+  imageBoxBackgroundColor: z.string().optional(),
+  detailsWidthPct: z.number().min(20).max(90).nullable().optional(),
+  productNamePt: z.number().min(5).max(40).nullable().optional(),
+  arabicNamePt: z.number().min(5).max(30).nullable().optional(),
+  dosageFormPt: z.number().min(5).max(24).nullable().optional(),
+  ingredientsPt: z.number().min(5).max(20).nullable().optional(),
+  ingredientQtyPt: z.number().min(5).max(20).nullable().optional(),
+  arabicDescPt: z.number().min(5).max(24).nullable().optional(),
+  titleColor: z.string().optional(),
+  dosageColor: z.string().optional(),
+  ingredientColor: z.string().optional(),
+  arabicDescColor: z.string().optional(),
+  textColor: z.string().optional(),
+  cardBackgroundColor: z.string().optional(),
+  cardBorderColor: z.string().optional(),
+  textAlign: z.enum(['left', 'center', 'right']).optional(),
+  elementOrder: z.array(workspaceCardElementKeySchema).optional(),
+});
+
+export const workspaceDesignSettingsSchema = z.object({
+  backgroundMode: z.enum(['solid', 'image', 'transparent']),
+  backgroundColor: z.string(),
+  backgroundImageUrl: z.string(),
+  backgroundFit: z.enum(['contain', 'cover']),
+  backgroundOpacity: z.number().min(0).max(1),
+  marginsMm: z.object({
+    top: z.number().min(0).max(50),
+    right: z.number().min(0).max(50),
+    bottom: z.number().min(0).max(50),
+    left: z.number().min(0).max(50),
+  }),
+  showHeader: z.boolean(),
+  headerTitle: z.string(),
+  headerSubtitle: z.string(),
+  showLogo: z.boolean(),
+  logoUrl: z.string(),
+  logoPosition: z.enum(['left', 'right', 'top']),
+  logoHeightMm: z.number().min(4).max(40),
+  showFooter: z.boolean(),
+  footerText: z.string(),
+  syncWithFullDesign: z.boolean(),
+  columns: z.number().int().min(1).max(14),
+  cardGapMm: z.number().min(0).max(25),
+  cardPaddingMm: z.number().min(0.5).max(20),
+  imageDetailsGapMm: z.number().min(0).max(15),
+  imageHeightMm: z.number().min(8).max(120),
+  imageWidthMm: z.number().min(8).max(160).nullable().optional(),
+  imagePosition: workspaceImagePositionSchema,
+  imageFit: z.enum(['contain', 'cover']).optional(),
+  imageAlign: z.enum(['center', 'start', 'end']).optional(),
+  imagePaddingMm: z.number().min(0).max(15).optional(),
+  imageBoxBackgroundColor: z.string().optional(),
+  imageBoxBorderWidthPx: z.number().min(0).max(6).optional(),
+  imageBoxBorderColor: z.string().optional(),
+  imageBoxBorderRadiusMm: z.number().min(0).max(15).optional(),
+  imageBoxShadow: z.enum(['none', 'subtle', 'medium']).optional(),
+  detailsWidthPct: z.number().min(20).max(90).optional(),
+  cardMinHeightMm: z.number().min(15).max(300).nullable(),
+  productNamePt: z.number().min(5).max(40),
+  productNameWeight: z.string().optional(),
+  arabicNamePt: z.number().min(5).max(30),
+  arabicNameWeight: z.string().optional(),
+  dosageFormPt: z.number().min(5).max(24),
+  dosageFormWeight: z.string().optional(),
+  ingredientsPt: z.number().min(5).max(20),
+  ingredientQtyPt: z.number().min(5).max(20).optional(),
+  ingredientsWeight: z.string().optional(),
+  arabicDescPt: z.number().min(5).max(24),
+  arabicDescWeight: z.string().optional(),
+  arabicFontFamily: z.string().optional(),
+  englishFontFamily: z.string().optional(),
+  lineHeight: z.number().min(0.9).max(2.5).optional(),
+  paragraphSpacingMm: z.number().min(0).max(10).optional(),
+  englishDirection: z.enum(['ltr', 'rtl', 'auto']).optional(),
+  arabicDirection: z.enum(['rtl', 'ltr', 'auto']).optional(),
+  elementOrder: z.array(workspaceCardElementKeySchema).optional(),
+  textAlign: z.enum(['left', 'center', 'right']),
+  titleColor: z.string(),
+  dosageColor: z.string(),
+  ingredientColor: z.string().optional(),
+  arabicDescColor: z.string().optional(),
+  textColor: z.string(),
+  cardBackgroundColor: z.string(),
+  cardBorderColor: z.string(),
+  accentColor: z.string(),
+  borderWidthPx: z.number().min(0).max(8),
+  borderRadiusMm: z.number().min(0).max(20),
+  shadow: z.enum(['none', 'subtle', 'medium']),
+  showProductName: z.boolean(),
+  showArabicName: z.boolean(),
+  showDosageForm: z.boolean(),
+  showIngredients: z.boolean(),
+  showArabicDescription: z.boolean(),
+});
+
+export const productOverviewWorkspaceSchema = z.object({
+  id: z.string().min(1),
+  name: z.string().min(1),
+  pageSize: z.enum(['A3', 'A4', 'custom']),
+  orientation: z.enum(['portrait', 'landscape']),
+  customWidthMm: z.number().min(80).max(1200).optional(),
+  customHeightMm: z.number().min(80).max(1200).optional(),
+  layoutMode: z.enum([
+    'cards',
+    'grid',
+    'compact',
+    'image-details',
+    'grouped-form',
+    'grouped-category',
+    'custom',
+  ]),
+  pageDistribution: z.enum(['single-page', 'multi-page']),
+  selectionMode: z.enum(['all', 'selected']),
+  selectedProductIds: z.array(z.string()),
+  excludedProductIds: z.array(z.string()).optional(),
+  duplicatedCards: z.array(workspaceDuplicateItemSchema).optional(),
+  pageBackgrounds: z.record(z.string(), workspacePageBackgroundSchema).optional(),
+  ordering: workspaceOrderingConfigSchema,
+  planningGrid: workspacePlanningGridSchema,
+  design: workspaceDesignSettingsSchema,
+  cardOverrides: z.record(z.string(), workspaceCardOverrideSchema).optional(),
+  createdAt: z.string(),
+  updatedAt: z.string(),
+});
+
 export const catalogProjectSchema = z.object({
   id: z.string().min(1),
   name: z.string().min(1),
@@ -360,6 +609,7 @@ export const catalogProjectSchema = z.object({
   design: pageDesignSettingsSchema,
   products: z.array(productSchema),
   pages: z.array(catalogPageSchema).min(1),
+  workspaces: z.array(productOverviewWorkspaceSchema).optional(),
   unmatchedPdfAlternatives: z.array(unmatchedPdfAlternativeSchema).optional(),
   originalProductOrder: z.array(z.string()).optional(),
   pdfAlternativesMeta: pdfAlternativesImportMetaSchema.optional(),

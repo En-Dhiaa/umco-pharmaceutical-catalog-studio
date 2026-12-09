@@ -5,8 +5,38 @@ import type {
   Product,
 } from '@shared/types';
 import { A4_HEIGHT_MM, A4_WIDTH_MM, MM_TO_PX } from '@shared/defaults';
+import { resolveProductStyles } from './fullDesignResolver';
 
 export interface EffectivePageDesign extends PageDesignSettings {}
+
+export function isCoverPage(page?: CatalogPage | null): boolean {
+  return page?.pageType === 'front-cover' || page?.pageType === 'back-cover';
+}
+
+export function isProductPage(page?: CatalogPage | null): boolean {
+  return !isCoverPage(page);
+}
+
+export function normalizeBookPageOrder(pages: CatalogPage[]): CatalogPage[] {
+  const frontCovers = pages.filter((p) => p.pageType === 'front-cover');
+  const backCovers = pages.filter((p) => p.pageType === 'back-cover');
+  const productPages = pages.filter((p) => isProductPage(p));
+  return [...frontCovers, ...productPages, ...backCovers];
+}
+
+export function getProductPageIndex(
+  pages: CatalogPage[],
+  arrayIndex: number
+): number {
+  let count = 0;
+  for (let i = 0; i <= arrayIndex && i < pages.length; i++) {
+    if (isProductPage(pages[i])) {
+      if (i === arrayIndex) return count;
+      count += 1;
+    }
+  }
+  return -1;
+}
 
 export function getEffectivePageDesign(
   projectDesign: PageDesignSettings,
@@ -41,6 +71,9 @@ export function computePageDisplayNumber(
   pageIndex: number,
   design: PageDesignSettings
 ): string {
+  if (isCoverPage(page)) {
+    return '';
+  }
   if (page.pageNumberOverride && page.pageNumberOverride.trim() !== '') {
     return page.pageNumberOverride.trim();
   }
@@ -49,6 +82,21 @@ export function computePageDisplayNumber(
     return String(num).padStart(2, '0');
   }
   return String(num);
+}
+
+/**
+ * Computes printed page number ignoring Front Cover and Back Cover pages so
+ * cover pages never shift or count toward product page numbering.
+ */
+export function computeBookPageDisplayNumber(
+  pages: CatalogPage[],
+  arrayIndex: number,
+  design: PageDesignSettings
+): string {
+  const page = pages[arrayIndex];
+  if (!page || isCoverPage(page)) return '';
+  const prodIndex = getProductPageIndex(pages, arrayIndex);
+  return computePageDisplayNumber(page, Math.max(0, prodIndex), design);
 }
 
 export interface RowLayoutCalculation {
@@ -81,21 +129,23 @@ export function estimateProductMinHeightMm(
   alternativesEstMm: number;
 } {
   const ds = product.displaySettings;
+  const rs = resolveProductStyles(product, design);
   const paddingMm = design.cellPaddingMm * 2;
 
   let detailsContentMm = 0;
   if (!ds.hiddenElements.includes('productName')) {
-    detailsContentMm += Math.max(7, ds.nameFontSizePt * 0.42);
+    detailsContentMm += Math.max(7, rs.nameFontSizePt * 0.42);
     if (ds.showArabicName && product.productNameArabic.trim()) {
-      detailsContentMm += ds.arabicNameFontSizePt * 0.48;
+      detailsContentMm += rs.arabicNameFontSizePt * 0.48;
     }
   }
   if (ds.showDosageForm && !ds.hiddenElements.includes('dosageForm') && product.dosageForm.trim()) {
-    detailsContentMm += ds.dosageFontSizePt * 0.45 + ds.dosageMarginBottomMm;
+    detailsContentMm += rs.dosageFontSizePt * 0.45 + ds.dosageMarginBottomMm;
   }
   if (ds.showIngredients && !ds.hiddenElements.includes('ingredients')) {
     const ingLines = product.activeIngredients.length;
-    const lineHeightMm = ds.ingredientFontSizePt * 0.45 + ds.ingredientRowGapPx / MM_TO_PX;
+    const ingSize = Math.max(rs.ingredientNameFontSizePt, rs.ingredientQtyFontSizePt);
+    const lineHeightMm = ingSize * 0.45 + ds.ingredientRowGapPx / MM_TO_PX;
     detailsContentMm += ingLines * lineHeightMm + 1.5;
   }
   if (
@@ -109,11 +159,11 @@ export function estimateProductMinHeightMm(
       .split(/\r?\n/)
       .reduce((acc, line) => acc + Math.max(1, Math.ceil(line.length / 26)), 0);
     const totalLines = Math.max(explicitLines, charWrappedLines);
-    detailsContentMm += totalLines * (ds.arabicDescFontSizePt * 0.3527 * ds.arabicDescLineHeight) + 2;
+    detailsContentMm += totalLines * (rs.arabicDescFontSizePt * 0.3527 * ds.arabicDescLineHeight) + 2;
   }
 
   const altCount = Math.max(1, product.alternatives.length);
-  const altLineMm = ds.alternativeFontSizePt * 0.3527 * ds.alternativeLineHeight;
+  const altLineMm = rs.alternativeFontSizePt * 0.3527 * ds.alternativeLineHeight;
   const alternativesContentMm = altCount * altLineMm + 2;
 
   const detailsEstMm = paddingMm + detailsContentMm;
@@ -127,6 +177,17 @@ export function analyzePageLayout(
   project: CatalogProject,
   page: CatalogPage
 ): PageLayoutAnalysis {
+  if (isCoverPage(page)) {
+    return {
+      availableBodyHeightMm: A4_HEIGHT_MM,
+      totalAllocatedHeightMm: A4_HEIGHT_MM,
+      totalRequiredMinHeightMm: 0,
+      isPageOverflowing: false,
+      overflowAmountMm: 0,
+      rows: [],
+      suggestions: [],
+    };
+  }
   const design = getEffectivePageDesign(project.design, page);
   const headerHeight = design.header.visible
     ? design.header.heightMm + design.header.marginTopMm + design.header.marginBottomMm

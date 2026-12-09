@@ -1,37 +1,81 @@
 import { create } from 'zustand';
 import {
+  BUILTIN_WORKSPACE_PRESETS,
   createDefaultDisplaySettings,
   createDefaultPageDesign,
+  createDefaultWorkspace,
 } from '@shared/defaults';
 import type {
   AssetItem,
   CatalogPage,
   CatalogProject,
+  CoverImageConfig,
   FontAsset,
   FooterConfig,
+  FullDesignSettings,
   HeaderConfig,
   PageDesignSettings,
   PageTemplate,
   Product,
+  ProductOverviewWorkspace,
   ProjectSummary,
+  WorkspaceCardOverride,
+  WorkspaceDesignPreset,
+  WorkspacePageBackground,
 } from '@shared/types';
 import { api } from '../api/client';
 import { syncFontFaces } from '../utils/fontLoader';
 import { clearEditorDraft, saveEditorDraft } from '../utils/indexedDbDrafts';
+import {
+  isCoverPage,
+  normalizeBookPageOrder,
+} from '../utils/layoutEngine';
 import {
   buildPagesFromOrderedProducts,
   sortProducts,
   type FormFilterKey,
   type ProductSortKey,
 } from '../utils/productFiltering';
+import {
+  getDynamicWorkspaceCategories,
+  getDynamicWorkspaceForms,
+  resolveOrderedWorkspaceDisplayItems,
+  resolveOrderedWorkspaceProducts,
+} from '../utils/workspaceEngine';
 import type { SelectionTarget } from '../components/print/PharmaceuticalCatalogPage';
 
 export type SaveStatus = 'saved' | 'saving' | 'unsaved' | 'failed';
-export type LeftSidebarTab = 'pages' | 'products' | 'assets' | 'templates';
+export type LeftSidebarTab =
+  | 'pages'
+  | 'products'
+  | 'assets'
+  | 'templates'
+  | 'workspaces';
+export type DesignSettingsTab =
+  | 'fullDesign'
+  | 'background'
+  | 'borders'
+  | 'colors'
+  | 'layout'
+  | 'fonts';
 
 function uid(prefix: string): string {
   return `${prefix}-${Math.random().toString(36).slice(2, 8)}${Date.now().toString(36).slice(-3)}`;
 }
+
+export type WorkspaceInspectorSection =
+  | 'layout'
+  | 'typography'
+  | 'images'
+  | 'background'
+  | 'products'
+  | 'advanced';
+
+export type WorkspaceActionModalState = {
+  type: 'excluded' | 'replace' | 'image';
+  instanceKey?: string;
+  productId?: string;
+} | null;
 
 let autosaveTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -43,6 +87,7 @@ interface CatalogStoreState {
   assets: AssetItem[];
   fonts: FontAsset[];
   templates: PageTemplate[];
+  workspacePresets: WorkspaceDesignPreset[];
   activePageIndex: number;
   selectedTarget: SelectionTarget | null;
   saveStatus: SaveStatus;
@@ -53,6 +98,7 @@ interface CatalogStoreState {
   fitMode: boolean;
   previewMode: boolean;
   showDesignSettingsModal: boolean;
+  designSettingsTab: DesignSettingsTab;
   showExportModal: boolean;
   showPdfImportModal: boolean;
   leftTab: LeftSidebarTab;
@@ -64,6 +110,19 @@ interface CatalogStoreState {
   viewMode: 'book' | 'filtered';
   filteredPageIndex: number;
   customCategories: string[];
+
+  // Product Overview Workspace UI state
+  editorSurface: 'catalog' | 'workspace';
+  activeWorkspaceId: string | null;
+  activeWorkspacePageIndex: number;
+  selectedWorkspaceProductId: string | null;
+  showWorkspaceSetupModal: boolean;
+  editingWorkspaceId: string | null;
+  showWorkspaceExportModal: boolean;
+  showWorkspacePreviewModal: boolean;
+  workspaceInspectorTab: WorkspaceInspectorSection;
+  workspaceActionModal: WorkspaceActionModalState;
+  uiTheme: 'light' | 'dark';
 
   // Bootstrap & Project actions
   bootstrap: (preferredProjectId?: string) => Promise<void>;
@@ -81,7 +140,8 @@ interface CatalogStoreState {
   selectTarget: (target: SelectionTarget | null) => void;
   setZoom: (zoom: number, fitMode?: boolean) => void;
   setPreviewMode: (val: boolean) => void;
-  setShowDesignSettingsModal: (val: boolean) => void;
+  setShowDesignSettingsModal: (val: boolean, tab?: DesignSettingsTab) => void;
+  setDesignSettingsTab: (tab: DesignSettingsTab) => void;
   setShowExportModal: (val: boolean) => void;
   setShowPdfImportModal: (val: boolean) => void;
   setLeftTab: (tab: LeftSidebarTab) => void;
@@ -116,8 +176,11 @@ interface CatalogStoreState {
   undo: () => void;
   redo: () => void;
 
-  // Page management
+  // Page & cover management
   addPage: () => void;
+  addFrontCoverPage: (coverImage?: CoverImageConfig | null) => void;
+  addBackCoverPage: (coverImage?: CoverImageConfig | null) => void;
+  updateCoverImage: (pageId: string, coverImage: CoverImageConfig | null) => void;
   duplicatePage: (pageId: string) => void;
   deletePage: (pageId: string) => void;
   reorderPages: (oldIndex: number, newIndex: number) => void;
@@ -147,6 +210,11 @@ interface CatalogStoreState {
 
   // Design, Header, Footer, Fonts, Assets, Templates
   updateDesign: (updater: (design: PageDesignSettings) => PageDesignSettings) => void;
+  updateFullDesign: (
+    fullDesign: FullDesignSettings,
+    options?: { resetCustomOverrides?: boolean }
+  ) => void;
+  resetAllCustomOverrides: () => void;
   updateHeader: (patch: Partial<HeaderConfig>, currentPageOnly?: boolean) => void;
   updateFooter: (patch: Partial<FooterConfig>, currentPageOnly?: boolean) => void;
   resetDesignToReference: () => void;
@@ -164,6 +232,81 @@ interface CatalogStoreState {
   saveAsTemplate: (name: string, description: string) => Promise<void>;
   applyTemplate: (template: PageTemplate) => void;
   deleteTemplateById: (id: string) => Promise<void>;
+
+  // Product Overview Workspace actions
+  setEditorSurface: (
+    surface: 'catalog' | 'workspace',
+    workspaceId?: string
+  ) => void;
+  setActiveWorkspaceId: (id: string | null) => void;
+  setActiveWorkspacePageIndex: (index: number) => void;
+  setSelectedWorkspaceProductId: (productId: string | null) => void;
+  setShowWorkspaceSetupModal: (
+    open: boolean,
+    editingWorkspaceId?: string | null
+  ) => void;
+  setShowWorkspaceExportModal: (open: boolean) => void;
+  setShowWorkspacePreviewModal: (open: boolean) => void;
+  createWorkspace: (
+    name: string,
+    options?: Partial<ProductOverviewWorkspace>
+  ) => ProductOverviewWorkspace | null;
+  updateWorkspace: (
+    workspaceId: string,
+    updater:
+      | Partial<ProductOverviewWorkspace>
+      | ((ws: ProductOverviewWorkspace) => ProductOverviewWorkspace)
+  ) => void;
+  duplicateWorkspace: (workspaceId: string) => void;
+  deleteWorkspace: (workspaceId: string) => void;
+  setWorkspaceSelection: (
+    workspaceId: string,
+    selectionMode: ProductOverviewWorkspace['selectionMode'],
+    selectedProductIds?: string[]
+  ) => void;
+  reorderWorkspaceManualProducts: (
+    workspaceId: string,
+    dragProductId: string,
+    dropProductId: string
+  ) => void;
+  autoArrangeWorkspace: (workspaceId: string) => void;
+  updateWorkspaceCardOverride: (
+    workspaceId: string,
+    productId: string,
+    patch: Partial<WorkspaceCardOverride> | null
+  ) => void;
+  setWorkspaceInspectorTab: (tab: WorkspaceInspectorSection) => void;
+  setWorkspaceActionModal: (modal: WorkspaceActionModalState) => void;
+  setUiTheme: (theme: 'light' | 'dark') => void;
+  duplicateWorkspaceCard: (workspaceId: string, instanceKey: string) => void;
+  excludeProductFromWorkspace: (workspaceId: string, targetKey: string) => void;
+  removeProductFromWorkspace: (workspaceId: string, targetKey: string) => void;
+  restoreProductToWorkspace: (workspaceId: string, productId: string) => void;
+  replaceWorkspaceProduct: (
+    workspaceId: string,
+    targetKey: string,
+    newProductId: string
+  ) => void;
+  applyWorkspaceDesignToAllProducts: (
+    workspaceId: string,
+    resetCustomOverrides?: boolean
+  ) => void;
+  applyWorkspacePreset: (
+    workspaceId: string,
+    preset: WorkspaceDesignPreset
+  ) => void;
+  resetWorkspaceDesign: (workspaceId: string) => void;
+  updateWorkspacePageBackground: (
+    workspaceId: string,
+    pageIndex: number,
+    bg: WorkspacePageBackground | null
+  ) => void;
+  saveCurrentAsWorkspacePreset: (
+    workspaceId: string,
+    name: string,
+    description: string
+  ) => Promise<void>;
+  deleteWorkspacePresetById: (id: string) => Promise<void>;
 }
 
 export const useCatalogStore = create<CatalogStoreState>((set, get) => ({
@@ -174,6 +317,10 @@ export const useCatalogStore = create<CatalogStoreState>((set, get) => ({
   assets: [],
   fonts: [],
   templates: [],
+  workspacePresets: BUILTIN_WORKSPACE_PRESETS.map((p) => ({
+    ...p,
+    createdAt: '',
+  })),
   activePageIndex: 0,
   selectedTarget: null,
   saveStatus: 'saved',
@@ -184,6 +331,7 @@ export const useCatalogStore = create<CatalogStoreState>((set, get) => ({
   fitMode: true,
   previewMode: false,
   showDesignSettingsModal: false,
+  designSettingsTab: 'fullDesign',
   showExportModal: false,
   showPdfImportModal: false,
   leftTab: 'pages',
@@ -195,6 +343,17 @@ export const useCatalogStore = create<CatalogStoreState>((set, get) => ({
   viewMode: 'book',
   filteredPageIndex: 0,
   customCategories: [],
+  editorSurface: 'catalog',
+  activeWorkspaceId: null,
+  activeWorkspacePageIndex: 0,
+  selectedWorkspaceProductId: null,
+  showWorkspaceSetupModal: false,
+  editingWorkspaceId: null,
+  showWorkspaceExportModal: false,
+  showWorkspacePreviewModal: false,
+  workspaceInspectorTab: 'layout',
+  workspaceActionModal: null,
+  uiTheme: 'light',
 
   setFilterFormCategory: (filterFormCategory) =>
     set({ filterFormCategory, filteredPageIndex: 0 }),
@@ -328,11 +487,12 @@ export const useCatalogStore = create<CatalogStoreState>((set, get) => ({
   bootstrap: async (preferredProjectId?: string) => {
     set({ loading: true, error: null });
     try {
-      const [projRes, assetRes, fontRes, tplRes] = await Promise.all([
+      const [projRes, assetRes, fontRes, tplRes, wsPresetRes] = await Promise.all([
         api.listProjects(),
         api.listAssets(),
         api.listFonts(),
         api.listTemplates(),
+        api.listWorkspacePresets().catch(() => ({ presets: [] })),
       ]);
 
       syncFontFaces(fontRes.fonts);
@@ -357,9 +517,17 @@ export const useCatalogStore = create<CatalogStoreState>((set, get) => ({
         assets: assetRes.assets,
         fonts: fontRes.fonts,
         templates: tplRes.templates,
+        workspacePresets:
+          wsPresetRes.presets.length > 0
+            ? wsPresetRes.presets
+            : BUILTIN_WORKSPACE_PRESETS.map((p) => ({ ...p, createdAt: '' })),
         project: activeProject,
         activePageIndex: 0,
         selectedTarget: null,
+        editorSurface: 'catalog',
+        activeWorkspaceId: activeProject?.workspaces?.[0]?.id ?? null,
+        activeWorkspacePageIndex: 0,
+        selectedWorkspaceProductId: null,
         undoStack: [],
         redoStack: [],
         saveStatus: 'saved',
@@ -373,11 +541,12 @@ export const useCatalogStore = create<CatalogStoreState>((set, get) => ({
   },
 
   refreshLists: async () => {
-    const [projRes, assetRes, fontRes, tplRes] = await Promise.all([
+    const [projRes, assetRes, fontRes, tplRes, wsPresetRes] = await Promise.all([
       api.listProjects(),
       api.listAssets(),
       api.listFonts(),
       api.listTemplates(),
+      api.listWorkspacePresets().catch(() => ({ presets: [] })),
     ]);
     syncFontFaces(fontRes.fonts);
     set({
@@ -385,6 +554,10 @@ export const useCatalogStore = create<CatalogStoreState>((set, get) => ({
       assets: assetRes.assets,
       fonts: fontRes.fonts,
       templates: tplRes.templates,
+      workspacePresets:
+        wsPresetRes.presets.length > 0
+          ? wsPresetRes.presets
+          : BUILTIN_WORKSPACE_PRESETS.map((p) => ({ ...p, createdAt: '' })),
     });
   },
 
@@ -397,6 +570,10 @@ export const useCatalogStore = create<CatalogStoreState>((set, get) => ({
         project,
         activePageIndex: 0,
         selectedTarget: null,
+        editorSurface: 'catalog',
+        activeWorkspaceId: project.workspaces?.[0]?.id ?? null,
+        activeWorkspacePageIndex: 0,
+        selectedWorkspaceProductId: null,
         undoStack: [],
         redoStack: [],
         saveStatus: 'saved',
@@ -418,6 +595,10 @@ export const useCatalogStore = create<CatalogStoreState>((set, get) => ({
       project,
       activePageIndex: 0,
       selectedTarget: null,
+      editorSurface: 'catalog',
+      activeWorkspaceId: project.workspaces?.[0]?.id ?? null,
+      activeWorkspacePageIndex: 0,
+      selectedWorkspaceProductId: null,
       undoStack: [],
       redoStack: [],
       saveStatus: 'saved',
@@ -442,6 +623,10 @@ export const useCatalogStore = create<CatalogStoreState>((set, get) => ({
       project,
       activePageIndex: 0,
       selectedTarget: null,
+      editorSurface: 'catalog',
+      activeWorkspaceId: project.workspaces?.[0]?.id ?? null,
+      activeWorkspacePageIndex: 0,
+      selectedWorkspaceProductId: null,
       undoStack: [],
       redoStack: [],
       saveStatus: 'saved',
@@ -489,6 +674,10 @@ export const useCatalogStore = create<CatalogStoreState>((set, get) => ({
       project: res.project,
       activePageIndex: 0,
       selectedTarget: null,
+      editorSurface: 'catalog',
+      activeWorkspaceId: res.project.workspaces?.[0]?.id ?? null,
+      activeWorkspacePageIndex: 0,
+      selectedWorkspaceProductId: null,
       undoStack: [],
       redoStack: [],
       saveStatus: 'saved',
@@ -537,7 +726,13 @@ export const useCatalogStore = create<CatalogStoreState>((set, get) => ({
 
   setPreviewMode: (val) => set({ previewMode: val, selectedTarget: null }),
 
-  setShowDesignSettingsModal: (val) => set({ showDesignSettingsModal: val }),
+  setShowDesignSettingsModal: (val, tab) =>
+    set((s) => ({
+      showDesignSettingsModal: val,
+      designSettingsTab: tab ?? s.designSettingsTab,
+    })),
+
+  setDesignSettingsTab: (designSettingsTab) => set({ designSettingsTab }),
 
   setShowExportModal: (val) => set({ showExportModal: val }),
 
@@ -603,25 +798,124 @@ export const useCatalogStore = create<CatalogStoreState>((set, get) => ({
   addPage: () => {
     const current = get().project;
     if (!current) return;
-    const nextIndex = current.pages.length;
+    let insertedIdx = 0;
+    const productPageCount = current.pages.filter((p) => !isCoverPage(p)).length;
     get().mutateProject((draft) => {
-      draft.pages.push({
+      const normalized = normalizeBookPageOrder(draft.pages);
+      const backCoverIdx = normalized.findIndex(
+        (p) => p.pageType === 'back-cover'
+      );
+      insertedIdx = backCoverIdx >= 0 ? backCoverIdx : normalized.length;
+      normalized.splice(insertedIdx, 0, {
         id: uid('page'),
-        name: `Page ${nextIndex + 1}`,
+        name: `Page ${productPageCount + 1}`,
+        pageType: 'product',
         placements: [],
         pageNumberOverride: null,
         designOverride: null,
       });
+      draft.pages = normalized;
       return draft;
     });
-    set({ activePageIndex: nextIndex, selectedTarget: null });
+    set({ activePageIndex: insertedIdx, selectedTarget: null });
+  },
+
+  addFrontCoverPage: (coverImage = null) => {
+    const current = get().project;
+    if (!current) return;
+    const existingIdx = current.pages.findIndex(
+      (p) => p.pageType === 'front-cover'
+    );
+    if (existingIdx >= 0) {
+      if (coverImage !== undefined && coverImage !== null) {
+        get().mutateProject((draft) => {
+          const fc = draft.pages.find((p) => p.pageType === 'front-cover');
+          if (fc) fc.coverImage = coverImage;
+          draft.pages = normalizeBookPageOrder(draft.pages);
+          return draft;
+        });
+      }
+      set({ activePageIndex: 0, selectedTarget: { type: 'cover' }, viewMode: 'book' });
+      return;
+    }
+
+    get().mutateProject((draft) => {
+      const frontCover: CatalogPage = {
+        id: uid('cover-front'),
+        name: 'Front Cover',
+        pageType: 'front-cover',
+        coverImage: coverImage ?? null,
+        placements: [],
+        pageNumberOverride: null,
+        designOverride: null,
+      };
+      draft.pages = normalizeBookPageOrder([frontCover, ...draft.pages]);
+      return draft;
+    });
+    set({ activePageIndex: 0, selectedTarget: { type: 'cover' }, viewMode: 'book' });
+  },
+
+  addBackCoverPage: (coverImage = null) => {
+    const current = get().project;
+    if (!current) return;
+    const existingIdx = current.pages.findIndex(
+      (p) => p.pageType === 'back-cover'
+    );
+    if (existingIdx >= 0) {
+      if (coverImage !== undefined && coverImage !== null) {
+        get().mutateProject((draft) => {
+          const bc = draft.pages.find((p) => p.pageType === 'back-cover');
+          if (bc) bc.coverImage = coverImage;
+          draft.pages = normalizeBookPageOrder(draft.pages);
+          return draft;
+        });
+      }
+      const nextPages = get().project?.pages || [];
+      set({
+        activePageIndex: Math.max(0, nextPages.length - 1),
+        selectedTarget: { type: 'cover' },
+        viewMode: 'book',
+      });
+      return;
+    }
+
+    let insertedIndex = current.pages.length;
+    get().mutateProject((draft) => {
+      const backCover: CatalogPage = {
+        id: uid('cover-back'),
+        name: 'Back Cover',
+        pageType: 'back-cover',
+        coverImage: coverImage ?? null,
+        placements: [],
+        pageNumberOverride: null,
+        designOverride: null,
+      };
+      draft.pages = normalizeBookPageOrder([...draft.pages, backCover]);
+      insertedIndex = draft.pages.length - 1;
+      return draft;
+    });
+    set({
+      activePageIndex: insertedIndex,
+      selectedTarget: { type: 'cover' },
+      viewMode: 'book',
+    });
+  },
+
+  updateCoverImage: (pageId, coverImage) => {
+    get().mutateProject((draft) => {
+      const pg = draft.pages.find((p) => p.id === pageId);
+      if (pg) {
+        pg.coverImage = coverImage;
+      }
+      return draft;
+    });
   },
 
   duplicatePage: (pageId) => {
     const current = get().project;
     if (!current) return;
     const idx = current.pages.findIndex((p) => p.id === pageId);
-    if (idx < 0) return;
+    if (idx < 0 || isCoverPage(current.pages[idx])) return;
     get().mutateProject((draft) => {
       const src = draft.pages[idx];
       const copy: CatalogPage = {
@@ -634,6 +928,7 @@ export const useCatalogStore = create<CatalogStoreState>((set, get) => ({
         })),
       };
       draft.pages.splice(idx + 1, 0, copy);
+      draft.pages = normalizeBookPageOrder(draft.pages);
       return draft;
     });
     set({ activePageIndex: idx + 1 });
@@ -641,7 +936,12 @@ export const useCatalogStore = create<CatalogStoreState>((set, get) => ({
 
   deletePage: (pageId) => {
     const current = get().project;
-    if (!current || current.pages.length <= 1) return;
+    if (!current) return;
+    const targetPg = current.pages.find((p) => p.id === pageId);
+    if (!targetPg) return;
+    const productCount = current.pages.filter((p) => !isCoverPage(p)).length;
+    if (!isCoverPage(targetPg) && productCount <= 1) return;
+
     const idx = current.pages.findIndex((p) => p.id === pageId);
     get().mutateProject((draft) => {
       draft.pages = draft.pages.filter((p) => p.id !== pageId);
@@ -655,9 +955,15 @@ export const useCatalogStore = create<CatalogStoreState>((set, get) => ({
 
   reorderPages: (oldIndex, newIndex) => {
     if (oldIndex === newIndex) return;
+    const current = get().project;
+    if (!current) return;
+    const moving = current.pages[oldIndex];
+    const target = current.pages[newIndex];
+    if (!moving || !target || isCoverPage(moving) || isCoverPage(target)) return;
     get().mutateProject((draft) => {
       const [moved] = draft.pages.splice(oldIndex, 1);
       if (moved) draft.pages.splice(newIndex, 0, moved);
+      draft.pages = normalizeBookPageOrder(draft.pages);
       return draft;
     });
     set({ activePageIndex: newIndex });
@@ -701,13 +1007,20 @@ export const useCatalogStore = create<CatalogStoreState>((set, get) => ({
 
     get().mutateProject((draft) => {
       draft.products.push(newProduct);
-      if (addToCurrentPage && draft.pages[activeIdx]) {
-        newPlacementId = uid('plc');
-        draft.pages[activeIdx].placements.push({
-          placementId: newPlacementId,
-          productId: newProduct.id,
-          rowHeightMm: null,
-        });
+      if (addToCurrentPage) {
+        const candidatePg = draft.pages[activeIdx];
+        const targetPg =
+          candidatePg && !isCoverPage(candidatePg)
+            ? candidatePg
+            : draft.pages.find((p) => !isCoverPage(p));
+        if (targetPg) {
+          newPlacementId = uid('plc');
+          targetPg.placements.push({
+            placementId: newPlacementId,
+            productId: newProduct.id,
+            rowHeightMm: null,
+          });
+        }
       }
       return draft;
     });
@@ -776,6 +1089,21 @@ export const useCatalogStore = create<CatalogStoreState>((set, get) => ({
       for (const pg of draft.pages) {
         pg.placements = pg.placements.filter((pl) => pl.productId !== productId);
       }
+      for (const ws of draft.workspaces || []) {
+        ws.selectedProductIds = ws.selectedProductIds.filter((id) => id !== productId);
+        ws.excludedProductIds = (ws.excludedProductIds || []).filter(
+          (id) => id !== productId
+        );
+        ws.duplicatedCards = (ws.duplicatedCards || []).filter(
+          (dup) => dup.productId !== productId
+        );
+        ws.ordering.manualProductIds = ws.ordering.manualProductIds.filter(
+          (id) => id !== productId
+        );
+        if (ws.cardOverrides && productId in ws.cardOverrides) {
+          delete ws.cardOverrides[productId];
+        }
+      }
       return draft;
     });
     set((s) => ({
@@ -784,15 +1112,23 @@ export const useCatalogStore = create<CatalogStoreState>((set, get) => ({
         s.selectedTarget.productId === productId
           ? null
           : s.selectedTarget,
+      selectedWorkspaceProductId:
+        s.selectedWorkspaceProductId === productId
+          ? null
+          : s.selectedWorkspaceProductId,
     }));
   },
 
   addProductToPage: (productId, pageId) => {
     const activeIdx = get().activePageIndex;
     get().mutateProject((draft) => {
-      const pg = pageId
+      const candidate = pageId
         ? draft.pages.find((p) => p.id === pageId)
         : draft.pages[activeIdx];
+      const pg =
+        candidate && !isCoverPage(candidate)
+          ? candidate
+          : draft.pages.find((p) => !isCoverPage(p));
       if (!pg) return draft;
       pg.placements.push({
         placementId: uid('plc'),
@@ -857,6 +1193,33 @@ export const useCatalogStore = create<CatalogStoreState>((set, get) => ({
   updateDesign: (updater) => {
     get().mutateProject((draft) => {
       draft.design = updater(draft.design);
+      return draft;
+    });
+  },
+
+  updateFullDesign: (fullDesign, options) => {
+    get().mutateProject((draft) => {
+      draft.design.fullDesign = structuredClone(fullDesign);
+      if (options?.resetCustomOverrides) {
+        draft.design.header.useCustomOverride = false;
+        draft.design.columnHeadings.useCustomOverride = false;
+        draft.design.footer.useCustomOverride = false;
+        for (const prod of draft.products) {
+          prod.displaySettings.customOverrides = {};
+        }
+      }
+      return draft;
+    });
+  },
+
+  resetAllCustomOverrides: () => {
+    get().mutateProject((draft) => {
+      draft.design.header.useCustomOverride = false;
+      draft.design.columnHeadings.useCustomOverride = false;
+      draft.design.footer.useCustomOverride = false;
+      for (const prod of draft.products) {
+        prod.displaySettings.customOverrides = {};
+      }
       return draft;
     });
   },
@@ -950,5 +1313,527 @@ export const useCatalogStore = create<CatalogStoreState>((set, get) => ({
   deleteTemplateById: async (id) => {
     await api.deleteTemplate(id);
     set((s) => ({ templates: s.templates.filter((t) => t.id !== id) }));
+  },
+
+  setEditorSurface: (editorSurface, workspaceId) =>
+    set((s) => ({
+      editorSurface,
+      activeWorkspaceId: workspaceId ?? s.activeWorkspaceId,
+      activeWorkspacePageIndex: 0,
+      selectedTarget: null,
+      selectedWorkspaceProductId: null,
+    })),
+
+  setActiveWorkspaceId: (activeWorkspaceId) =>
+    set({
+      activeWorkspaceId,
+      activeWorkspacePageIndex: 0,
+      selectedWorkspaceProductId: null,
+    }),
+
+  setActiveWorkspacePageIndex: (activeWorkspacePageIndex) =>
+    set({ activeWorkspacePageIndex: Math.max(0, activeWorkspacePageIndex) }),
+
+  setSelectedWorkspaceProductId: (selectedWorkspaceProductId) =>
+    set({ selectedWorkspaceProductId }),
+
+  setShowWorkspaceSetupModal: (open, editingWorkspaceId = null) =>
+    set({
+      showWorkspaceSetupModal: open,
+      editingWorkspaceId: open ? editingWorkspaceId : null,
+    }),
+
+  setShowWorkspaceExportModal: (showWorkspaceExportModal) =>
+    set({ showWorkspaceExportModal }),
+
+  setShowWorkspacePreviewModal: (showWorkspacePreviewModal) =>
+    set({ showWorkspacePreviewModal }),
+
+  createWorkspace: (name, options = {}) => {
+    const proj = get().project;
+    if (!proj) return null;
+    const dynamicForms = getDynamicWorkspaceForms(
+      proj.products,
+      options.ordering?.formPriority
+    );
+    const dynamicCats = getDynamicWorkspaceCategories(
+      proj.products,
+      options.ordering?.categoryPriority
+    );
+    const base = createDefaultWorkspace(uid('ws'), name, options);
+    const created: ProductOverviewWorkspace = {
+      ...base,
+      ordering: {
+        ...base.ordering,
+        formPriority: dynamicForms,
+        categoryPriority: dynamicCats,
+        manualProductIds:
+          options.ordering?.manualProductIds && options.ordering.manualProductIds.length > 0
+            ? options.ordering.manualProductIds
+            : proj.products.map((p) => p.id),
+      },
+      design: {
+        ...base.design,
+        logoUrl:
+          options.design?.logoUrl !== undefined
+            ? options.design.logoUrl
+            : proj.design.header.logoAssetUrl ||
+              proj.design.footer.logoCustomUrl ||
+              base.design.logoUrl,
+        footerText:
+          options.design?.footerText !== undefined
+            ? options.design.footerText
+            : proj.design.footer.items
+                ?.filter((item) => item.visible && item.value.trim())
+                .map((item) => `${item.label ? `${item.label} ` : ''}${item.value}`.trim())
+                .join(' · ') || base.design.footerText,
+        ...(options.design || {}),
+      },
+    };
+    get().mutateProject((draft) => {
+      draft.workspaces = [...(draft.workspaces || []), created];
+      return draft;
+    });
+    set({
+      editorSurface: 'workspace',
+      activeWorkspaceId: created.id,
+      activeWorkspacePageIndex: 0,
+      selectedWorkspaceProductId: null,
+      leftTab: 'workspaces',
+    });
+    return created;
+  },
+
+  updateWorkspace: (workspaceId, updater) => {
+    const now = new Date().toISOString();
+    get().mutateProject((draft) => {
+      draft.workspaces = (draft.workspaces || []).map((ws) => {
+        if (ws.id !== workspaceId) return ws;
+        const next =
+          typeof updater === 'function'
+            ? updater(ws)
+            : {
+                ...ws,
+                ...updater,
+                design: updater.design ? { ...ws.design, ...updater.design } : ws.design,
+                ordering: updater.ordering
+                  ? { ...ws.ordering, ...updater.ordering }
+                  : ws.ordering,
+                planningGrid: updater.planningGrid
+                  ? { ...ws.planningGrid, ...updater.planningGrid }
+                  : ws.planningGrid,
+              };
+        return { ...next, updatedAt: now };
+      });
+      return draft;
+    });
+  },
+
+  duplicateWorkspace: (workspaceId) => {
+    const proj = get().project;
+    if (!proj) return;
+    const src = (proj.workspaces || []).find((w) => w.id === workspaceId);
+    if (!src) return;
+    const now = new Date().toISOString();
+    const copy: ProductOverviewWorkspace = {
+      ...structuredClone(src),
+      id: uid('ws'),
+      name: `${src.name} (Copy)`,
+      createdAt: now,
+      updatedAt: now,
+    };
+    get().mutateProject((draft) => {
+      const idx = (draft.workspaces || []).findIndex((w) => w.id === workspaceId);
+      const list = [...(draft.workspaces || [])];
+      list.splice(idx >= 0 ? idx + 1 : list.length, 0, copy);
+      draft.workspaces = list;
+      return draft;
+    });
+    set({
+      editorSurface: 'workspace',
+      activeWorkspaceId: copy.id,
+      activeWorkspacePageIndex: 0,
+      selectedWorkspaceProductId: null,
+    });
+  },
+
+  deleteWorkspace: (workspaceId) => {
+    const prevList = get().project?.workspaces || [];
+    const remaining = prevList.filter((w) => w.id !== workspaceId);
+    get().mutateProject((draft) => {
+      draft.workspaces = (draft.workspaces || []).filter(
+        (w) => w.id !== workspaceId
+      );
+      return draft;
+    });
+    set((s) => ({
+      activeWorkspaceId:
+        s.activeWorkspaceId === workspaceId
+          ? remaining[0]?.id ?? null
+          : s.activeWorkspaceId,
+      editorSurface:
+        s.activeWorkspaceId === workspaceId && remaining.length === 0
+          ? 'catalog'
+          : s.editorSurface,
+      activeWorkspacePageIndex: 0,
+      selectedWorkspaceProductId: null,
+    }));
+  },
+
+  setWorkspaceSelection: (workspaceId, selectionMode, selectedProductIds) => {
+    get().updateWorkspace(workspaceId, (ws) => ({
+      ...ws,
+      selectionMode,
+      selectedProductIds:
+        selectedProductIds !== undefined
+          ? selectedProductIds
+          : ws.selectedProductIds,
+    }));
+    set({ activeWorkspacePageIndex: 0 });
+  },
+
+  reorderWorkspaceManualProducts: (workspaceId, dragKey, dropKey) => {
+    if (dragKey === dropKey) return;
+    const proj = get().project;
+    if (!proj) return;
+    const ws = (proj.workspaces || []).find((w) => w.id === workspaceId);
+    if (!ws) return;
+
+    const currentItems = resolveOrderedWorkspaceDisplayItems(proj, ws).map(
+      (it) => it.instanceKey
+    );
+    const allKeys = [...currentItems];
+    for (const p of proj.products) {
+      if (!allKeys.includes(p.id)) allKeys.push(p.id);
+    }
+    const fromIdx = allKeys.indexOf(dragKey);
+    const toIdx = allKeys.indexOf(dropKey);
+    if (fromIdx < 0 || toIdx < 0) return;
+    const [moved] = allKeys.splice(fromIdx, 1);
+    allKeys.splice(toIdx, 0, moved);
+
+    get().updateWorkspace(workspaceId, (cur) => ({
+      ...cur,
+      ordering: {
+        ...cur.ordering,
+        mode: 'manual',
+        manualProductIds: allKeys,
+      },
+    }));
+  },
+
+  autoArrangeWorkspace: (workspaceId) => {
+    const proj = get().project;
+    if (!proj) return;
+    const ws = (proj.workspaces || []).find((w) => w.id === workspaceId);
+    if (!ws) return;
+
+    const arrangedProducts = resolveOrderedWorkspaceProducts(proj, {
+      ...ws,
+      ordering: {
+        ...ws.ordering,
+        mode: ws.ordering.mode === 'manual' ? 'form-priority' : ws.ordering.mode,
+      },
+    });
+    const arrangedIds = arrangedProducts.map((p) => p.id);
+    const dynamicForms = getDynamicWorkspaceForms(
+      proj.products,
+      ws.ordering.formPriority
+    );
+    const dynamicCats = getDynamicWorkspaceCategories(
+      proj.products,
+      ws.ordering.categoryPriority
+    );
+
+    get().updateWorkspace(workspaceId, (cur) => ({
+      ...cur,
+      ordering: {
+        ...cur.ordering,
+        mode: cur.ordering.mode === 'manual' ? 'form-priority' : cur.ordering.mode,
+        formPriority: dynamicForms,
+        categoryPriority: dynamicCats,
+        manualProductIds: arrangedIds,
+      },
+    }));
+    set({ activeWorkspacePageIndex: 0 });
+  },
+
+  updateWorkspaceCardOverride: (workspaceId, productId, patch) => {
+    get().updateWorkspace(workspaceId, (ws) => {
+      const nextOverrides = { ...(ws.cardOverrides || {}) };
+      if (!patch) {
+        delete nextOverrides[productId];
+      } else {
+        nextOverrides[productId] = {
+          ...(nextOverrides[productId] || {}),
+          ...patch,
+        };
+      }
+      return {
+        ...ws,
+        cardOverrides: nextOverrides,
+      };
+    });
+  },
+
+  setWorkspaceInspectorTab: (workspaceInspectorTab) =>
+    set({ workspaceInspectorTab }),
+
+  setWorkspaceActionModal: (workspaceActionModal) =>
+    set({ workspaceActionModal }),
+
+  setUiTheme: (uiTheme) => set({ uiTheme }),
+
+  duplicateWorkspaceCard: (workspaceId, instanceKey) => {
+    const proj = get().project;
+    if (!proj) return;
+    const ws = (proj.workspaces || []).find((w) => w.id === workspaceId);
+    if (!ws) return;
+
+    const dupMatch = (ws.duplicatedCards || []).find(
+      (d) => d.instanceId === instanceKey
+    );
+    const productId = dupMatch ? dupMatch.productId : instanceKey;
+    if (!proj.products.some((p) => p.id === productId)) return;
+
+    const newInstanceId = uid('wdup');
+    get().updateWorkspace(workspaceId, (cur) => {
+      const nextOverrides = { ...(cur.cardOverrides || {}) };
+      if (nextOverrides[instanceKey]) {
+        nextOverrides[newInstanceId] = structuredClone(
+          nextOverrides[instanceKey]
+        );
+      }
+      return {
+        ...cur,
+        duplicatedCards: [
+          ...(cur.duplicatedCards || []),
+          {
+            instanceId: newInstanceId,
+            productId,
+            insertAfterKey: instanceKey,
+          },
+        ],
+        cardOverrides: nextOverrides,
+      };
+    });
+    set({ selectedWorkspaceProductId: newInstanceId });
+  },
+
+  excludeProductFromWorkspace: (workspaceId, targetKey) => {
+    get().updateWorkspace(workspaceId, (ws) => {
+      const isDup = (ws.duplicatedCards || []).some(
+        (d) => d.instanceId === targetKey
+      );
+      if (isDup) {
+        const nextOverrides = { ...(ws.cardOverrides || {}) };
+        delete nextOverrides[targetKey];
+        return {
+          ...ws,
+          duplicatedCards: (ws.duplicatedCards || []).filter(
+            (d) => d.instanceId !== targetKey
+          ),
+          cardOverrides: nextOverrides,
+        };
+      }
+      const nextExcluded = new Set(ws.excludedProductIds || []);
+      nextExcluded.add(targetKey);
+      return {
+        ...ws,
+        excludedProductIds: [...nextExcluded],
+      };
+    });
+    set((s) => ({
+      selectedWorkspaceProductId:
+        s.selectedWorkspaceProductId === targetKey
+          ? null
+          : s.selectedWorkspaceProductId,
+    }));
+  },
+
+  removeProductFromWorkspace: (workspaceId, targetKey) => {
+    get().updateWorkspace(workspaceId, (ws) => {
+      const isDup = (ws.duplicatedCards || []).some(
+        (d) => d.instanceId === targetKey
+      );
+      if (isDup) {
+        const nextOverrides = { ...(ws.cardOverrides || {}) };
+        delete nextOverrides[targetKey];
+        return {
+          ...ws,
+          duplicatedCards: (ws.duplicatedCards || []).filter(
+            (d) => d.instanceId !== targetKey
+          ),
+          cardOverrides: nextOverrides,
+        };
+      }
+      if (ws.selectionMode === 'selected') {
+        return {
+          ...ws,
+          selectedProductIds: ws.selectedProductIds.filter(
+            (id) => id !== targetKey
+          ),
+        };
+      }
+      const nextExcluded = new Set(ws.excludedProductIds || []);
+      nextExcluded.add(targetKey);
+      return {
+        ...ws,
+        excludedProductIds: [...nextExcluded],
+      };
+    });
+    set((s) => ({
+      selectedWorkspaceProductId:
+        s.selectedWorkspaceProductId === targetKey
+          ? null
+          : s.selectedWorkspaceProductId,
+    }));
+  },
+
+  restoreProductToWorkspace: (workspaceId, productId) => {
+    get().updateWorkspace(workspaceId, (ws) => ({
+      ...ws,
+      excludedProductIds: (ws.excludedProductIds || []).filter(
+        (id) => id !== productId
+      ),
+      selectedProductIds:
+        ws.selectionMode === 'selected' &&
+        !ws.selectedProductIds.includes(productId)
+          ? [...ws.selectedProductIds, productId]
+          : ws.selectedProductIds,
+    }));
+  },
+
+  replaceWorkspaceProduct: (workspaceId, targetKey, newProductId) => {
+    get().updateWorkspace(workspaceId, (ws) => {
+      const dupIdx = (ws.duplicatedCards || []).findIndex(
+        (d) => d.instanceId === targetKey
+      );
+      if (dupIdx >= 0) {
+        const nextDups = [...(ws.duplicatedCards || [])];
+        nextDups[dupIdx] = {
+          ...nextDups[dupIdx],
+          productId: newProductId,
+        };
+        return { ...ws, duplicatedCards: nextDups };
+      }
+
+      const nextExcluded = new Set(ws.excludedProductIds || []);
+      nextExcluded.delete(newProductId);
+      if (ws.selectionMode === 'all' && targetKey !== newProductId) {
+        nextExcluded.add(targetKey);
+      }
+
+      const nextSelected =
+        ws.selectionMode === 'selected'
+          ? ws.selectedProductIds
+              .map((id) => (id === targetKey ? newProductId : id))
+              .filter((id, i, arr) => arr.indexOf(id) === i)
+          : ws.selectedProductIds;
+
+      const nextManual = ws.ordering.manualProductIds.map((id) =>
+        id === targetKey ? newProductId : id
+      );
+      if (!nextManual.includes(newProductId)) nextManual.push(newProductId);
+
+      const nextOverrides = { ...(ws.cardOverrides || {}) };
+      if (nextOverrides[targetKey] && targetKey !== newProductId) {
+        nextOverrides[newProductId] = nextOverrides[targetKey];
+        delete nextOverrides[targetKey];
+      }
+
+      return {
+        ...ws,
+        selectedProductIds: nextSelected,
+        excludedProductIds: [...nextExcluded],
+        cardOverrides: nextOverrides,
+        ordering: {
+          ...ws.ordering,
+          manualProductIds: nextManual,
+        },
+      };
+    });
+    set({ selectedWorkspaceProductId: newProductId });
+  },
+
+  applyWorkspaceDesignToAllProducts: (workspaceId, resetCustomOverrides = false) => {
+    get().updateWorkspace(workspaceId, (ws) => {
+      if (!resetCustomOverrides) return ws;
+      const kept: typeof ws.cardOverrides = {};
+      for (const [k, v] of Object.entries(ws.cardOverrides || {})) {
+        if (v.locked) {
+          kept[k] = v;
+        }
+      }
+      return { ...ws, cardOverrides: kept };
+    });
+  },
+
+  applyWorkspacePreset: (workspaceId, preset) => {
+    get().updateWorkspace(workspaceId, (ws) => ({
+      ...ws,
+      layoutMode: preset.layoutMode,
+      design: {
+        ...ws.design,
+        ...preset.design,
+      },
+    }));
+  },
+
+  resetWorkspaceDesign: (workspaceId) => {
+    get().updateWorkspace(workspaceId, (ws) => {
+      const def = createDefaultWorkspace(ws.id, ws.name, {
+        pageSize: ws.pageSize,
+        orientation: ws.orientation,
+      });
+      return {
+        ...ws,
+        layoutMode: def.layoutMode,
+        design: {
+          ...def.design,
+          headerTitle: ws.design.headerTitle,
+          headerSubtitle: ws.design.headerSubtitle,
+          logoUrl: ws.design.logoUrl,
+          footerText: ws.design.footerText,
+        },
+        planningGrid: def.planningGrid,
+        pageBackgrounds: {},
+        cardOverrides: {},
+      };
+    });
+  },
+
+  updateWorkspacePageBackground: (workspaceId, pageIndex, bg) => {
+    get().updateWorkspace(workspaceId, (ws) => {
+      const next = { ...(ws.pageBackgrounds || {}) };
+      const key = String(pageIndex);
+      if (!bg) {
+        delete next[key];
+      } else {
+        next[key] = bg;
+      }
+      return { ...ws, pageBackgrounds: next };
+    });
+  },
+
+  saveCurrentAsWorkspacePreset: async (workspaceId, name, description) => {
+    const proj = get().project;
+    if (!proj) return;
+    const ws = (proj.workspaces || []).find((w) => w.id === workspaceId);
+    if (!ws) return;
+    const { preset } = await api.saveWorkspacePreset({
+      name,
+      description,
+      layoutMode: ws.layoutMode,
+      design: ws.design,
+    });
+    set((s) => ({ workspacePresets: [...s.workspacePresets, preset] }));
+  },
+
+  deleteWorkspacePresetById: async (id) => {
+    await api.deleteWorkspacePreset(id);
+    set((s) => ({
+      workspacePresets: s.workspacePresets.filter((p) => p.id !== id),
+    }));
   },
 }));

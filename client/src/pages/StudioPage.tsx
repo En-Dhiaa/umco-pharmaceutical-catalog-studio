@@ -19,11 +19,20 @@ import { ProjectManagerModal } from '../components/studio/ProjectManagerModal';
 import { BulkImportModal } from '../components/studio/BulkImportModal';
 import { PdfAlternativesModal } from '../components/studio/PdfAlternativesModal';
 import { ResearchReportModal } from '../components/studio/ResearchReportModal';
+import { WorkspaceModal } from '../components/studio/WorkspaceModal';
+import { WorkspaceExportModal } from '../components/studio/WorkspaceExportModal';
+import { WorkspaceActionModals } from '../components/studio/WorkspaceActionModals';
 import { PharmaceuticalCatalogPage } from '../components/print/PharmaceuticalCatalogPage';
+import {
+  ProductOverviewWorkspaceRenderer,
+  type WorkspaceCardActionType,
+} from '../components/print/ProductOverviewWorkspaceRenderer';
 import {
   analyzePageLayout,
   getA4PixelSize,
+  isCoverPage,
 } from '../utils/layoutEngine';
+import { buildWorkspaceLayoutPlan } from '../utils/workspaceEngine';
 import {
   buildFilteredProjectSnapshot,
   filterProducts,
@@ -71,11 +80,29 @@ export const StudioPage: React.FC = () => {
     setViewMode,
     filteredPageIndex,
     setFilteredPageIndex,
+    saveStatus,
+    uiTheme,
+    editorSurface,
+    activeWorkspaceId,
+    activeWorkspacePageIndex,
+    selectedWorkspaceProductId,
+    setEditorSurface,
+    setActiveWorkspacePageIndex,
+    setSelectedWorkspaceProductId,
+    setWorkspaceInspectorTab,
+    setWorkspaceActionModal,
+    reorderWorkspaceManualProducts,
+    updateWorkspace,
+    updateWorkspaceCardOverride,
+    duplicateWorkspaceCard,
+    excludeProductFromWorkspace,
+    removeProductFromWorkspace,
   } = useCatalogStore();
 
   const [projectManagerOpen, setProjectManagerOpen] = useState(false);
   const [bulkImportOpen, setBulkImportOpen] = useState(false);
   const [researchReportOpen, setResearchReportOpen] = useState(false);
+  const [pendingNavTarget, setPendingNavTarget] = useState<'catalog' | 'dashboard' | null>(null);
   const [exportDefaultFormat, setExportDefaultFormat] = useState<'pdf' | 'png'>('pdf');
   const [exportDefaultScope, setExportDefaultScope] = useState<ExportRequest['scope']>('book');
   const [mobileLeftOpen, setMobileLeftOpen] = useState(false);
@@ -93,7 +120,18 @@ export const StudioPage: React.FC = () => {
     const el = stageRef.current;
     if (!el) return;
     const computeFit = () => {
-      const { widthPx, heightPx } = getA4PixelSize();
+      let widthPx = getA4PixelSize().widthPx;
+      let heightPx = getA4PixelSize().heightPx;
+      if (editorSurface === 'workspace' && project) {
+        const ws =
+          (project.workspaces || []).find((w) => w.id === activeWorkspaceId) ||
+          project.workspaces?.[0];
+        if (ws) {
+          const plan = buildWorkspaceLayoutPlan(project, ws);
+          widthPx = plan.capacity.pageWidthPx;
+          heightPx = plan.capacity.pageHeightPx;
+        }
+      }
       const pad = window.innerWidth <= 768 ? 24 : 56;
       const availW = Math.max(240, el.clientWidth - pad);
       const availH = Math.max(300, el.clientHeight - pad);
@@ -105,7 +143,7 @@ export const StudioPage: React.FC = () => {
     const ro = new ResizeObserver(computeFit);
     ro.observe(el);
     return () => ro.disconnect();
-  }, [fitMode, setZoom]);
+  }, [fitMode, setZoom, editorSurface, project, activeWorkspaceId]);
 
   // Global keyboard shortcuts (disabled when typing in inputs)
   useEffect(() => {
@@ -200,6 +238,21 @@ export const StudioPage: React.FC = () => {
     [project, filteredProducts]
   );
 
+  const activeWorkspace = useMemo(
+    () =>
+      editorSurface === 'workspace' && project
+        ? (project.workspaces || []).find((w) => w.id === activeWorkspaceId) ||
+          project.workspaces?.[0] ||
+          null
+        : null,
+    [editorSurface, project, activeWorkspaceId]
+  );
+
+  const workspacePlan = useMemo(() => {
+    if (!project || !activeWorkspace) return null;
+    return buildWorkspaceLayoutPlan(project, activeWorkspace);
+  }, [project, activeWorkspace]);
+
   if (loading) {
     return (
       <div
@@ -252,8 +305,98 @@ export const StudioPage: React.FC = () => {
   const hasAnyOverflow =
     analysis.isPageOverflowing || cellOverflowIds.length > 0;
 
+  const safeWorkspacePageIdx = workspacePlan
+    ? Math.max(
+        0,
+        Math.min(activeWorkspacePageIndex, Math.max(0, workspacePlan.pages.length - 1))
+      )
+    : 0;
+
+  const performSurfaceNav = (target: 'catalog' | 'dashboard') => {
+    if (target === 'catalog') {
+      setEditorSurface('catalog');
+    } else {
+      setProjectManagerOpen(true);
+    }
+  };
+
+  const handleRequestNavigateSurface = (target: 'catalog' | 'dashboard') => {
+    if (editorSurface === 'workspace' && saveStatus === 'unsaved') {
+      setPendingNavTarget(target);
+      return;
+    }
+    performSurfaceNav(target);
+  };
+
+  const handleWorkspaceCardAction = (
+    action: WorkspaceCardActionType,
+    instanceKey: string,
+    productId: string
+  ) => {
+    if (!activeWorkspace || !workspacePlan) return;
+    switch (action) {
+      case 'editLayout':
+        setSelectedWorkspaceProductId(instanceKey);
+        setWorkspaceInspectorTab('layout');
+        setMobileRightOpen(true);
+        break;
+      case 'changeImage':
+        setSelectedWorkspaceProductId(instanceKey);
+        setWorkspaceActionModal({ type: 'image', instanceKey, productId });
+        break;
+      case 'resize':
+        setSelectedWorkspaceProductId(instanceKey);
+        updateWorkspaceCardOverride(activeWorkspace.id, instanceKey, {
+          customOverrideEnabled: true,
+        });
+        setWorkspaceInspectorTab('layout');
+        setMobileRightOpen(true);
+        break;
+      case 'moveLeft':
+      case 'moveRight': {
+        const items = workspacePlan.pages.flatMap((pg) => pg.items || []);
+        const idx = items.findIndex((it) => it.instanceKey === instanceKey);
+        const targetIdx = action === 'moveLeft' ? idx - 1 : idx + 1;
+        if (idx >= 0 && targetIdx >= 0 && targetIdx < items.length) {
+          reorderWorkspaceManualProducts(
+            activeWorkspace.id,
+            instanceKey,
+            items[targetIdx].instanceKey
+          );
+        }
+        break;
+      }
+      case 'duplicate':
+        duplicateWorkspaceCard(activeWorkspace.id, instanceKey);
+        break;
+      case 'exclude':
+        excludeProductFromWorkspace(activeWorkspace.id, instanceKey);
+        break;
+      case 'remove':
+        removeProductFromWorkspace(activeWorkspace.id, instanceKey);
+        break;
+      case 'replace':
+        setWorkspaceActionModal({ type: 'replace', instanceKey, productId });
+        break;
+      case 'toggleLock': {
+        const curLocked = Boolean(activeWorkspace.cardOverrides?.[instanceKey]?.locked);
+        updateWorkspaceCardOverride(activeWorkspace.id, instanceKey, {
+          locked: !curLocked,
+        });
+        break;
+      }
+      case 'resetOverride':
+        updateWorkspaceCardOverride(activeWorkspace.id, instanceKey, null);
+        break;
+      case 'editOriginalProduct':
+        setEditorSurface('catalog');
+        setLeftTab('products');
+        break;
+    }
+  };
+
   return (
-    <div className="studio-shell">
+    <div className="studio-shell" data-theme={uiTheme}>
       <TopToolbar
         onOpenProjectManager={() => setProjectManagerOpen(true)}
         onOpenBulkImport={() => setBulkImportOpen(true)}
@@ -266,15 +409,18 @@ export const StudioPage: React.FC = () => {
         }}
         onToggleLeftDrawer={() => setMobileLeftOpen((v) => !v)}
         onToggleRightDrawer={() => setMobileRightOpen((v) => !v)}
+        onRequestNavigateSurface={handleRequestNavigateSurface}
       />
 
-      <FilterSortToolbar
-        onOpenExportFiltered={() => {
-          setExportDefaultFormat('pdf');
-          setExportDefaultScope('filtered');
-          setShowExportModal(true);
-        }}
-      />
+      {editorSurface === 'catalog' && (
+        <FilterSortToolbar
+          onOpenExportFiltered={() => {
+            setExportDefaultFormat('pdf');
+            setExportDefaultScope('filtered');
+            setShowExportModal(true);
+          }}
+        />
+      )}
 
       <div className="studio-workspace">
         <LeftSidebar
@@ -285,13 +431,19 @@ export const StudioPage: React.FC = () => {
         <main
           ref={stageRef}
           className="canvas-stage"
-          onClick={() => selectTarget({ type: 'page' })}
+          onClick={() =>
+            selectTarget({ type: isCoverPage(activePage) ? 'cover' : 'page' })
+          }
           onDragOver={(e) => {
-            if (e.dataTransfer.types.includes('application/umco-product-id')) {
+            if (
+              !isCoverPage(activePage) &&
+              e.dataTransfer.types.includes('application/umco-product-id')
+            ) {
               e.preventDefault();
             }
           }}
           onDrop={(e) => {
+            if (isCoverPage(activePage)) return;
             const prodId = e.dataTransfer.getData('application/umco-product-id');
             if (prodId && activePage) {
               e.preventDefault();
@@ -299,139 +451,315 @@ export const StudioPage: React.FC = () => {
             }
           }}
         >
-          {isFilteredView && (
-            <div
-              className="canvas-warning-banner"
-              style={{
-                background: '#eff6ff',
-                borderColor: '#93c5fd',
-                color: '#1e3a8a',
-              }}
-              onClick={(e) => e.stopPropagation()}
-            >
-              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                <span>
-                  <strong>Filtered View (Read-Only):</strong> Showing{' '}
-                  {filteredProducts.length} matched products across{' '}
-                  {filteredSnapshot.pages.length}{' '}
-                  {filteredSnapshot.pages.length === 1 ? 'page' : 'pages'}.
-                  Complete saved book ({project.products.length} products) is untouched.
-                </span>
-              </div>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                <button
-                  type="button"
-                  className="btn btn-sm"
-                  disabled={safeFilteredIdx === 0}
-                  onClick={() => setFilteredPageIndex(safeFilteredIdx - 1)}
-                >
-                  Prev
-                </button>
-                <span style={{ fontSize: 11.5, fontWeight: 700 }}>
-                  {safeFilteredIdx + 1} / {filteredSnapshot.pages.length}
-                </span>
-                <button
-                  type="button"
-                  className="btn btn-sm"
-                  disabled={safeFilteredIdx >= filteredSnapshot.pages.length - 1}
-                  onClick={() => setFilteredPageIndex(safeFilteredIdx + 1)}
-                >
-                  Next
-                </button>
-                <button
-                  type="button"
-                  className="btn btn-sm"
-                  onClick={() => setViewMode('book')}
-                >
-                  Back to Complete Book
-                </button>
-              </div>
-            </div>
-          )}
+          {editorSurface === 'workspace' && activeWorkspace && workspacePlan ? (
+            <>
+              {workspacePlan.capacity.isOverflowingSinglePage &&
+                activeWorkspace.pageDistribution === 'single-page' && (
+                  <div
+                    className="canvas-warning-banner"
+                    data-testid="workspace-capacity-banner"
+                    onClick={(e) => e.stopPropagation()}
+                  >
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                      <AlertTriangle size={16} />
+                      <span>
+                        Single-page capacity notice: {workspacePlan.products.length}{' '}
+                        products exceed ideal comfortable density (recommended ~
+                        {workspacePlan.capacity.estimatedCapacityPerPage} per sheet). All
+                        products remain visible ({Math.round(workspacePlan.capacity.appliedScaleFactor * 100)}% scale).
+                      </span>
+                    </div>
+                    <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                      <button
+                        type="button"
+                        className="btn btn-sm"
+                        onClick={() =>
+                          updateWorkspace(activeWorkspace.id, (ws) => ({
+                            ...ws,
+                            design: {
+                              ...ws.design,
+                              cardGapMm: 1.5,
+                              cardPaddingMm: 1.5,
+                              imageDetailsGapMm: 1,
+                            },
+                          }))
+                        }
+                      >
+                        Reduce Spacing
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-sm"
+                        onClick={() =>
+                          updateWorkspace(activeWorkspace.id, (ws) => ({
+                            ...ws,
+                            design: {
+                              ...ws.design,
+                              imageHeightMm: Math.max(12, ws.design.imageHeightMm - 5),
+                              productNamePt: Math.max(7, ws.design.productNamePt - 1.5),
+                              arabicDescPt: Math.max(6, ws.design.arabicDescPt - 1),
+                            },
+                          }))
+                        }
+                      >
+                        Scale Elements
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-sm"
+                        onClick={() =>
+                          updateWorkspace(activeWorkspace.id, (ws) => ({
+                            ...ws,
+                            design: {
+                              ...ws.design,
+                              columns: Math.max(
+                                ws.design.columns + 1,
+                                workspacePlan.capacity.recommendedColumns
+                              ),
+                            },
+                          }))
+                        }
+                      >
+                        Use {workspacePlan.capacity.recommendedColumns} Columns
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-sm btn-primary"
+                        onClick={() =>
+                          updateWorkspace(activeWorkspace.id, {
+                            pageDistribution: 'multi-page',
+                          })
+                        }
+                      >
+                        Split Multi-Page
+                      </button>
+                    </div>
+                  </div>
+                )}
 
-          {hasAnyOverflow && !previewMode && !isFilteredView && (
-            <div className="canvas-warning-banner" onClick={(e) => e.stopPropagation()}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                <AlertTriangle size={16} />
-                <span>
-                  {analysis.isPageOverflowing
-                    ? `Page overflow (${analysis.overflowAmountMm} mm over A4 height).`
-                    : `${cellOverflowIds.length} product cell(s) have overflowing alternatives/text.`}
-                </span>
-              </div>
-              {activePage.placements.length > 1 && (
-                <button
-                  className="btn btn-sm"
-                  onClick={() => {
-                    const lastPl =
-                      activePage.placements[activePage.placements.length - 1];
-                    if (!lastPl) return;
-                    const nextPage = project.pages[activePageIndex + 1];
-                    if (nextPage) {
-                      movePlacementToPage(
-                        activePage.id,
-                        lastPl.placementId,
-                        nextPage.id
-                      );
-                    } else {
-                      addPage();
-                      const created =
-                        useCatalogStore.getState().project?.pages.at(-1);
-                      if (created) {
-                        movePlacementToPage(
-                          activePage.id,
-                          lastPl.placementId,
-                          created.id
-                        );
+              {workspacePlan.pages.length > 1 && (
+                <div
+                  className="canvas-warning-banner"
+                  style={{
+                    background: '#f8fafc',
+                    borderColor: '#cbd5e1',
+                    color: '#1e293b',
+                  }}
+                  onClick={(e) => e.stopPropagation()}
+                >
+                  <span>
+                    Multi-Page Workspace: Sheet {safeWorkspacePageIdx + 1} of{' '}
+                    {workspacePlan.pages.length} (
+                    {workspacePlan.pages[safeWorkspacePageIdx]?.products.length || 0}{' '}
+                    products on this page)
+                  </span>
+                  <div style={{ display: 'flex', gap: 6 }}>
+                    <button
+                      type="button"
+                      className="btn btn-sm"
+                      disabled={safeWorkspacePageIdx === 0}
+                      onClick={() =>
+                        setActiveWorkspacePageIndex(safeWorkspacePageIdx - 1)
                       }
-                    }
+                    >
+                      Prev Sheet
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-sm"
+                      disabled={safeWorkspacePageIdx >= workspacePlan.pages.length - 1}
+                      onClick={() =>
+                        setActiveWorkspacePageIndex(safeWorkspacePageIdx + 1)
+                      }
+                    >
+                      Next Sheet
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              <div
+                className="canvas-page-viewport"
+                style={{
+                  width: `${workspacePlan.capacity.pageWidthPx * zoom}px`,
+                  height: `${workspacePlan.capacity.pageHeightPx * zoom}px`,
+                }}
+                onClick={(e) => e.stopPropagation()}
+              >
+                <div
+                  className="canvas-paper-shadow"
+                  style={{
+                    width: `${workspacePlan.capacity.pageWidthPx}px`,
+                    height: `${workspacePlan.capacity.pageHeightPx}px`,
+                    transform: `scale(${zoom})`,
                   }}
                 >
-                  Move Last Product to Next Page
-                </button>
+                  {workspacePlan.pages[safeWorkspacePageIdx] && (
+                    <ProductOverviewWorkspaceRenderer
+                      project={project}
+                      workspace={activeWorkspace}
+                      pagePlan={workspacePlan.pages[safeWorkspacePageIdx]}
+                      capacity={workspacePlan.capacity}
+                      totalPages={workspacePlan.pages.length}
+                      interactive={!previewMode}
+                      isExportMode={false}
+                      selectedProductId={selectedWorkspaceProductId}
+                      onSelectProduct={(pid) => {
+                        setSelectedWorkspaceProductId(pid || null);
+                        if (pid && window.innerWidth <= 1180) {
+                          setMobileRightOpen(true);
+                        }
+                      }}
+                      onReorderManualProduct={(dragId, dropId) =>
+                        reorderWorkspaceManualProducts(
+                          activeWorkspace.id,
+                          dragId,
+                          dropId
+                        )
+                      }
+                      onCardAction={handleWorkspaceCardAction}
+                    />
+                  )}
+                </div>
+              </div>
+            </>
+          ) : (
+            <>
+              {isFilteredView && (
+                <div
+                  className="canvas-warning-banner"
+                  style={{
+                    background: '#eff6ff',
+                    borderColor: '#93c5fd',
+                    color: '#1e3a8a',
+                  }}
+                  onClick={(e) => e.stopPropagation()}
+                >
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                    <span>
+                      <strong>Filtered View (Read-Only):</strong> Showing{' '}
+                      {filteredProducts.length} matched products across{' '}
+                      {filteredSnapshot.pages.length}{' '}
+                      {filteredSnapshot.pages.length === 1 ? 'page' : 'pages'}.
+                      Complete saved book ({project.products.length} products) is untouched.
+                    </span>
+                  </div>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                    <button
+                      type="button"
+                      className="btn btn-sm"
+                      disabled={safeFilteredIdx === 0}
+                      onClick={() => setFilteredPageIndex(safeFilteredIdx - 1)}
+                    >
+                      Prev
+                    </button>
+                    <span style={{ fontSize: 11.5, fontWeight: 700 }}>
+                      {safeFilteredIdx + 1} / {filteredSnapshot.pages.length}
+                    </span>
+                    <button
+                      type="button"
+                      className="btn btn-sm"
+                      disabled={safeFilteredIdx >= filteredSnapshot.pages.length - 1}
+                      onClick={() => setFilteredPageIndex(safeFilteredIdx + 1)}
+                    >
+                      Next
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-sm"
+                      onClick={() => setViewMode('book')}
+                    >
+                      Back to Complete Book
+                    </button>
+                  </div>
+                </div>
               )}
-            </div>
-          )}
 
-          <div
-            className="canvas-page-viewport"
-            style={{
-              width: `${widthPx * zoom}px`,
-              height: `${heightPx * zoom}px`,
-            }}
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div
-              className="canvas-paper-shadow"
-              style={{
-                width: `${widthPx}px`,
-                height: `${heightPx}px`,
-                transform: `scale(${zoom})`,
-              }}
-            >
-              <PharmaceuticalCatalogPage
-                project={activeProjectForCanvas}
-                page={activePage}
-                pageIndex={isFilteredView ? safeFilteredIdx : activePageIndex}
-                interactive={!previewMode && !isFilteredView}
-                selectedTarget={isFilteredView ? null : selectedTarget}
-                onSelect={(target) => {
-                  if (isFilteredView) return;
-                  selectTarget(target);
-                  if (window.innerWidth <= 1180) {
-                    setMobileRightOpen(true);
-                  }
+              {hasAnyOverflow && !previewMode && !isFilteredView && (
+                <div className="canvas-warning-banner" onClick={(e) => e.stopPropagation()}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                    <AlertTriangle size={16} />
+                    <span>
+                      {analysis.isPageOverflowing
+                        ? `Page overflow (${analysis.overflowAmountMm} mm over A4 height).`
+                        : `${cellOverflowIds.length} product cell(s) have overflowing alternatives/text.`}
+                    </span>
+                  </div>
+                  {activePage.placements.length > 1 && (
+                    <button
+                      className="btn btn-sm"
+                      onClick={() => {
+                        const lastPl =
+                          activePage.placements[activePage.placements.length - 1];
+                        if (!lastPl) return;
+                        const nextPage = project.pages[activePageIndex + 1];
+                        if (nextPage) {
+                          movePlacementToPage(
+                            activePage.id,
+                            lastPl.placementId,
+                            nextPage.id
+                          );
+                        } else {
+                          addPage();
+                          const created =
+                            useCatalogStore.getState().project?.pages.at(-1);
+                          if (created) {
+                            movePlacementToPage(
+                              activePage.id,
+                              lastPl.placementId,
+                              created.id
+                            );
+                          }
+                        }
+                      }}
+                    >
+                      Move Last Product to Next Page
+                    </button>
+                  )}
+                </div>
+              )}
+
+              <div
+                className="canvas-page-viewport"
+                style={{
+                  width: `${widthPx * zoom}px`,
+                  height: `${heightPx * zoom}px`,
                 }}
-                onInlineUpdateHeader={(arabicTitle) =>
-                  updateHeader({ arabicTitle }, false)
-                }
-                onInlineUpdateProductField={(prodId, field, value) =>
-                  updateProduct(prodId, { [field]: value })
-                }
-                onCellOverflowDetected={setCellOverflowIds}
-              />
-            </div>
-          </div>
+                onClick={(e) => e.stopPropagation()}
+              >
+                <div
+                  className="canvas-paper-shadow"
+                  style={{
+                    width: `${widthPx}px`,
+                    height: `${heightPx}px`,
+                    transform: `scale(${zoom})`,
+                  }}
+                >
+                  <PharmaceuticalCatalogPage
+                    project={activeProjectForCanvas}
+                    page={activePage}
+                    pageIndex={isFilteredView ? safeFilteredIdx : activePageIndex}
+                    interactive={!previewMode && !isFilteredView}
+                    selectedTarget={isFilteredView ? null : selectedTarget}
+                    onSelect={(target) => {
+                      if (isFilteredView) return;
+                      selectTarget(target);
+                      if (window.innerWidth <= 1180) {
+                        setMobileRightOpen(true);
+                      }
+                    }}
+                    onInlineUpdateHeader={(arabicTitle) =>
+                      updateHeader({ arabicTitle }, false)
+                    }
+                    onInlineUpdateProductField={(prodId, field, value) =>
+                      updateProduct(prodId, { [field]: value })
+                    }
+                    onCellOverflowDetected={setCellOverflowIds}
+                  />
+                </div>
+              </div>
+            </>
+          )}
         </main>
 
         <PropertiesPanel
@@ -513,6 +841,79 @@ export const StudioPage: React.FC = () => {
         open={researchReportOpen}
         onClose={() => setResearchReportOpen(false)}
       />
+      <WorkspaceModal />
+      <WorkspaceExportModal />
+      <WorkspaceActionModals />
+
+      {pendingNavTarget && (
+        <div
+          className="modal-backdrop"
+          onClick={() => setPendingNavTarget(null)}
+        >
+          <div
+            className="modal-card"
+            data-testid="unsaved-nav-warning-modal"
+            style={{ maxWidth: 460 }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="modal-header">
+              <h2 style={{ margin: 0 }}>Unsaved Changes in Workspace</h2>
+            </div>
+            <div className="modal-body" style={{ fontSize: 13 }}>
+              You have unsaved changes in{' '}
+              <strong>{activeWorkspace?.name || 'Product Print Workspace'}</strong>. Save to
+              database before switching? Your live workspace edits stay preserved in this session.
+            </div>
+            <div className="modal-footer">
+              <button
+                type="button"
+                className="btn"
+                onClick={() => setPendingNavTarget(null)}
+              >
+                Stay Here
+              </button>
+              <button
+                type="button"
+                className="btn"
+                data-testid="unsaved-keep-session-btn"
+                onClick={() => {
+                  const dest = pendingNavTarget;
+                  setPendingNavTarget(null);
+                  performSurfaceNav(dest);
+                }}
+              >
+                Switch (Keep Session)
+              </button>
+              <button
+                type="button"
+                className="btn btn-primary"
+                data-testid="unsaved-save-continue-btn"
+                onClick={async () => {
+                  const dest = pendingNavTarget;
+                  await saveNow();
+                  setPendingNavTarget(null);
+                  performSurfaceNav(dest);
+                }}
+              >
+                Save &amp; Continue
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Compact Non-Intrusive Application Footer (Section 8) */}
+      <footer className="studio-app-footer no-print" data-testid="studio-app-footer">
+        <span>
+          <strong>UMCO Catalog</strong> • Studio v{project.version || '1.0.0'} •{' '}
+          {editorSurface === 'workspace' && activeWorkspace
+            ? `Product Print Workspace: ${activeWorkspace.name}`
+            : `Catalog Book (${project.pages.length} pages)`}
+        </span>
+        <span>
+          Developed by <strong>En-Dhiaa</strong> • &copy; 2026 UMCO PHARM
+        </span>
+      </footer>
     </div>
   );
 };

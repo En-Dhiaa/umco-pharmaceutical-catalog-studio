@@ -29,11 +29,41 @@ export const HeaderInspector: React.FC = () => {
   const page = project.pages[activePageIndex];
   const header = getEffectivePageDesign(project.design, page).header;
   const pageOnly = applyScope === 'current';
+  const fdEnabled = Boolean(project.design.fullDesign?.enabled);
 
-  const patch = (next: Partial<typeof header>) => updateHeader(next, pageOnly);
+  const patch = (next: Partial<typeof header>, markOverride = false) =>
+    updateHeader(
+      fdEnabled && markOverride && next.useCustomOverride === undefined
+        ? { ...next, useCustomOverride: true }
+        : next,
+      pageOnly
+    );
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+      {fdEnabled && (
+        <div
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            padding: '5px 8px',
+            borderRadius: 6,
+            background: header.useCustomOverride ? '#fef3c7' : '#eff6ff',
+            border: `1px solid ${header.useCustomOverride ? '#fcd34d' : '#bfdbfe'}`,
+            fontSize: 11.5,
+          }}
+        >
+          <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontWeight: 600 }}>
+            <input
+              type="checkbox"
+              checked={Boolean(header.useCustomOverride)}
+              onChange={(e) => patch({ useCustomOverride: e.target.checked })}
+            />
+            {header.useCustomOverride ? 'Header: Custom Override' : 'Header: Following Full Design'}
+          </label>
+        </div>
+      )}
       <div className="prop-section">
         <div className="prop-section-title">Header Scope & Visibility</div>
         <div className="field-grid-2">
@@ -82,7 +112,7 @@ export const HeaderInspector: React.FC = () => {
             <select
               className="select"
               value={header.arabicFontFamily}
-              onChange={(e) => patch({ arabicFontFamily: e.target.value })}
+              onChange={(e) => patch({ arabicFontFamily: e.target.value }, true)}
             >
               {fonts.map((f) => (
                 <option key={f.id} value={f.family}>
@@ -101,7 +131,7 @@ export const HeaderInspector: React.FC = () => {
               className="input"
               value={header.arabicFontSizePt}
               onChange={(e) =>
-                patch({ arabicFontSizePt: Number(e.target.value) || 22.5 })
+                patch({ arabicFontSizePt: Number(e.target.value) || 22.5 }, true)
               }
             />
           </div>
@@ -113,12 +143,12 @@ export const HeaderInspector: React.FC = () => {
               type="color"
               className="color-swatch"
               value={header.arabicColor}
-              onChange={(e) => patch({ arabicColor: e.target.value })}
+              onChange={(e) => patch({ arabicColor: e.target.value }, true)}
             />
             <input
               className="input"
               value={header.arabicColor}
-              onChange={(e) => patch({ arabicColor: e.target.value })}
+              onChange={(e) => patch({ arabicColor: e.target.value }, true)}
             />
           </div>
         </div>
@@ -251,16 +281,45 @@ export const ColumnHeadingsInspector: React.FC = () => {
   const { project, fonts, updateDesign } = useCatalogStore();
   if (!project) return null;
   const ch = project.design.columnHeadings;
+  const fdEnabled = Boolean(project.design.fullDesign?.enabled);
 
-  const patch = (next: Partial<typeof ch>) =>
+  const patch = (next: Partial<typeof ch>, markOverride = false) =>
     updateDesign((d) => ({
       ...d,
-      columnHeadings: { ...d.columnHeadings, ...next },
+      columnHeadings: {
+        ...d.columnHeadings,
+        ...next,
+        ...(fdEnabled && markOverride && next.useCustomOverride === undefined
+          ? { useCustomOverride: true }
+          : {}),
+      },
     }));
 
   return (
     <div className="prop-section">
       <div className="prop-section-title">Column Headings</div>
+      {fdEnabled && (
+        <div
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            padding: '5px 8px',
+            borderRadius: 6,
+            background: ch.useCustomOverride ? '#fef3c7' : '#eff6ff',
+            border: `1px solid ${ch.useCustomOverride ? '#fcd34d' : '#bfdbfe'}`,
+            fontSize: 11.5,
+          }}
+        >
+          <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontWeight: 600 }}>
+            <input
+              type="checkbox"
+              checked={Boolean(ch.useCustomOverride)}
+              onChange={(e) => patch({ useCustomOverride: e.target.checked })}
+            />
+            {ch.useCustomOverride ? 'Custom Override' : 'Following Full Design'}
+          </label>
+        </div>
+      )}
       <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12 }}>
         <input
           type="checkbox"
@@ -299,7 +358,7 @@ export const ColumnHeadingsInspector: React.FC = () => {
           <select
             className="select"
             value={ch.fontFamily}
-            onChange={(e) => patch({ fontFamily: e.target.value })}
+            onChange={(e) => patch({ fontFamily: e.target.value }, true)}
           >
             {fonts.map((f) => (
               <option key={f.id} value={f.family}>
@@ -318,7 +377,7 @@ export const ColumnHeadingsInspector: React.FC = () => {
             className="input"
             value={ch.fontSizePt}
             onChange={(e) =>
-              patch({ fontSizePt: Number(e.target.value) || 10.2 })
+              patch({ fontSizePt: Number(e.target.value) || 10.2 }, true)
             }
           />
         </div>
@@ -330,7 +389,7 @@ export const ColumnHeadingsInspector: React.FC = () => {
             type="color"
             className="color-swatch"
             value={ch.color}
-            onChange={(e) => patch({ color: e.target.value })}
+            onChange={(e) => patch({ color: e.target.value }, true)}
           />
         </div>
         <div className="field-row">
@@ -363,7 +422,14 @@ export const FooterInspector: React.FC = () => {
   const page = project.pages[activePageIndex];
   const footer = getEffectivePageDesign(project.design, page).footer;
   const pageOnly = applyScope === 'current';
-  const patch = (next: Partial<typeof footer>) => updateFooter(next, pageOnly);
+  const fdEnabled = Boolean(project.design.fullDesign?.enabled);
+  const patch = (next: Partial<typeof footer>, markOverride = false) =>
+    updateFooter(
+      fdEnabled && markOverride && next.useCustomOverride === undefined
+        ? { ...next, useCustomOverride: true }
+        : next,
+      pageOnly
+    );
 
   const moveItem = (idx: number, dir: -1 | 1) => {
     const target = idx + dir;
@@ -651,6 +717,28 @@ export const FooterInspector: React.FC = () => {
 
       <div className="prop-section">
         <div className="prop-section-title">Footer Styling & Logo</div>
+        {fdEnabled && (
+          <div
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              padding: '5px 8px',
+              borderRadius: 6,
+              background: footer.useCustomOverride ? '#fef3c7' : '#eff6ff',
+              border: `1px solid ${footer.useCustomOverride ? '#fcd34d' : '#bfdbfe'}`,
+              fontSize: 11.5,
+            }}
+          >
+            <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontWeight: 600 }}>
+              <input
+                type="checkbox"
+                checked={Boolean(footer.useCustomOverride)}
+                onChange={(e) => patch({ useCustomOverride: e.target.checked })}
+              />
+              {footer.useCustomOverride ? 'Footer Style: Custom Override' : 'Footer Style: Following Full Design'}
+            </label>
+          </div>
+        )}
         <div className="field-grid-3">
           <div className="field-row">
             <label className="field-label">Font pt</label>
@@ -662,7 +750,7 @@ export const FooterInspector: React.FC = () => {
               className="input"
               value={footer.fontSizePt}
               onChange={(e) =>
-                patch({ fontSizePt: Number(e.target.value) || 8.2 })
+                patch({ fontSizePt: Number(e.target.value) || 8.2 }, true)
               }
             />
           </div>

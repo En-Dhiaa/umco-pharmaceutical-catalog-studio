@@ -20,18 +20,22 @@ import {
   GripVertical,
   Image as ImageIcon,
   Layers,
+  LayoutGrid,
   LayoutTemplate,
   Package,
   Plus,
   Search,
+  Settings2,
   Trash2,
   Upload,
 } from 'lucide-react';
+import { getWorkspaceDimensionsMm } from '@shared/defaults';
 import { useCatalogStore } from '../../store/catalogStore';
 import { PharmaceuticalCatalogPage } from '../print/PharmaceuticalCatalogPage';
 import {
   analyzePageLayout,
-  computePageDisplayNumber,
+  computeBookPageDisplayNumber,
+  isCoverPage,
 } from '../../utils/layoutEngine';
 import { filterProducts, sortProducts } from '../../utils/productFiltering';
 import type { AssetItem, CatalogPage, CatalogProject } from '@shared/types';
@@ -57,20 +61,21 @@ const SortablePageItem: React.FC<SortablePageItemProps> = ({
   onDuplicate,
   onDelete,
 }) => {
+  const isCover = isCoverPage(page);
   const {
     attributes,
     listeners,
     setNodeRef,
     transform,
     transition,
-  } = useSortable({ id: page.id });
+  } = useSortable({ id: page.id, disabled: isCover });
 
   const style: React.CSSProperties = {
     transform: CSS.Transform.toString(transform),
     transition,
   };
 
-  const pageNum = computePageDisplayNumber(page, index, project.design);
+  const pageNum = computeBookPageDisplayNumber(project.pages, index, project.design);
   const analysis = analyzePageLayout(project, page);
 
   return (
@@ -81,10 +86,15 @@ const SortablePageItem: React.FC<SortablePageItemProps> = ({
       onClick={onSelect}
     >
       <div
-        {...attributes}
-        {...listeners}
-        style={{ cursor: 'grab', color: '#94a3b8', padding: '2px 0' }}
-        title="Drag to reorder page"
+        {...(isCover ? {} : attributes)}
+        {...(isCover ? {} : listeners)}
+        style={{
+          cursor: isCover ? 'default' : 'grab',
+          color: '#94a3b8',
+          padding: '2px 0',
+          opacity: isCover ? 0.35 : 1,
+        }}
+        title={isCover ? 'Cover stays fixed at book boundary' : 'Drag to reorder page'}
         onClick={(e) => e.stopPropagation()}
       >
         <GripVertical size={14} />
@@ -110,7 +120,21 @@ const SortablePageItem: React.FC<SortablePageItemProps> = ({
             fontWeight: 700,
           }}
         >
-          <span>Page {pageNum}</span>
+          {isCover ? (
+            <span
+              style={{
+                background: page.pageType === 'front-cover' ? '#dbeafe' : '#ede9fe',
+                color: page.pageType === 'front-cover' ? '#1d4ed8' : '#6d28d9',
+                padding: '1px 6px',
+                borderRadius: 4,
+                fontSize: 10.5,
+              }}
+            >
+              {page.pageType === 'front-cover' ? 'Front Cover' : 'Back Cover'}
+            </span>
+          ) : (
+            <span>Page {pageNum}</span>
+          )}
           {analysis.isPageOverflowing && (
             <span title="Page content overflow">
               <AlertTriangle size={12} color="#dc2626" />
@@ -129,26 +153,39 @@ const SortablePageItem: React.FC<SortablePageItemProps> = ({
           {page.name}
         </div>
         <div style={{ fontSize: 10.5, color: '#475569', marginTop: 2 }}>
-          {page.placements.length}{' '}
-          {page.placements.length === 1 ? 'product' : 'products'}
+          {isCover
+            ? page.coverImage?.url
+              ? 'Full Cover Image'
+              : 'No Cover Image Yet'
+            : `${page.placements.length} ${
+                page.placements.length === 1 ? 'product' : 'products'
+              }`}
         </div>
         <div style={{ display: 'flex', gap: 4, marginTop: 4 }}>
-          <button
-            className="btn btn-sm"
-            style={{ height: 22, padding: '0 6px' }}
-            title="Duplicate Page"
-            onClick={(e) => {
-              e.stopPropagation();
-              onDuplicate();
-            }}
-          >
-            <Copy size={11} />
-          </button>
+          {!isCover && (
+            <button
+              className="btn btn-sm"
+              style={{ height: 22, padding: '0 6px' }}
+              title="Duplicate Page"
+              onClick={(e) => {
+                e.stopPropagation();
+                onDuplicate();
+              }}
+            >
+              <Copy size={11} />
+            </button>
+          )}
           <button
             className="btn btn-sm"
             style={{ height: 22, padding: '0 6px', color: '#dc2626' }}
             disabled={!canDelete}
-            title={canDelete ? 'Delete Page' : 'Cannot delete last page'}
+            title={
+              isCover
+                ? 'Delete Cover Page'
+                : canDelete
+                  ? 'Delete Page'
+                  : 'Cannot delete last product page'
+            }
             onClick={(e) => {
               e.stopPropagation();
               if (confirm(`Delete "${page.name}"?`)) onDelete();
@@ -183,10 +220,18 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
     filterSubcategory,
     filterSortBy,
     selectedTarget,
+    editorSurface,
+    activeWorkspaceId,
     setLeftTab,
+    setEditorSurface,
+    setShowWorkspaceSetupModal,
+    duplicateWorkspace,
+    deleteWorkspace,
     setActivePageIndex,
     setSearchProductQuery,
     addPage,
+    addFrontCoverPage,
+    addBackCoverPage,
     duplicatePage,
     deletePage,
     reorderPages,
@@ -204,6 +249,7 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
   } = useCatalogStore();
 
   const [assetFilter, setAssetFilter] = useState<'all' | AssetItem['category']>('all');
+  const [addPageMenuOpen, setAddPageMenuOpen] = useState(false);
   const [tplName, setTplName] = useState('');
   const [tplDesc, setTplDesc] = useState('');
   const [uploading, setUploading] = useState(false);
@@ -330,18 +376,111 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
           <LayoutTemplate size={14} />
           <span>Templates</span>
         </button>
+        <button
+          className={`sidebar-tab-btn ${leftTab === 'workspaces' ? 'active' : ''}`}
+          data-testid="sidebar-tab-workspaces"
+          onClick={() => setLeftTab('workspaces')}
+        >
+          <LayoutGrid size={14} />
+          <span>Workspace</span>
+        </button>
       </div>
 
       <div className="sidebar-body">
         {leftTab === 'pages' && (
           <>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-              <span style={{ fontSize: 12, fontWeight: 700, color: '#475569' }}>
-                {project.pages.length} {project.pages.length === 1 ? 'Page' : 'Pages'}
-              </span>
-              <button className="btn btn-primary btn-sm" onClick={addPage}>
-                <FilePlus2 size={13} /> Add Page
-              </button>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', position: 'relative' }}>
+              <div>
+                <span style={{ fontSize: 12, fontWeight: 700, color: '#475569' }}>
+                  {project.pages.filter((p) => !isCoverPage(p)).length}{' '}
+                  {project.pages.filter((p) => !isCoverPage(p)).length === 1
+                    ? 'Product Page'
+                    : 'Product Pages'}
+                </span>
+                {project.pages.some((p) => isCoverPage(p)) && (
+                  <div style={{ fontSize: 10, color: '#1d4ed8', fontWeight: 600 }}>
+                    +{project.pages.filter((p) => isCoverPage(p)).length} Cover(s)
+                  </div>
+                )}
+              </div>
+              <div style={{ position: 'relative' }}>
+                <button
+                  type="button"
+                  data-testid="add-page-btn"
+                  className="btn btn-primary btn-sm"
+                  onClick={() => setAddPageMenuOpen((v) => !v)}
+                >
+                  <FilePlus2 size={13} /> Add Page
+                </button>
+                {addPageMenuOpen && (
+                  <div
+                    style={{
+                      position: 'absolute',
+                      right: 0,
+                      top: 'calc(100% + 4px)',
+                      width: 215,
+                      background: '#fff',
+                      border: '1px solid #cbd5e1',
+                      borderRadius: 8,
+                      boxShadow: '0 10px 25px rgba(15,23,42,0.16)',
+                      zIndex: 50,
+                      padding: 6,
+                      display: 'flex',
+                      flexDirection: 'column',
+                      gap: 4,
+                    }}
+                  >
+                    <button
+                      type="button"
+                      data-testid="add-product-page-btn"
+                      className="btn btn-sm"
+                      style={{ justifyContent: 'flex-start', textAlign: 'left' }}
+                      onClick={() => {
+                        addPage();
+                        setAddPageMenuOpen(false);
+                      }}
+                    >
+                      <FilePlus2 size={12} /> Product Page
+                    </button>
+                    <button
+                      type="button"
+                      data-testid="add-front-cover-btn"
+                      className="btn btn-sm"
+                      style={{ justifyContent: 'space-between', textAlign: 'left' }}
+                      onClick={() => {
+                        addFrontCoverPage();
+                        setAddPageMenuOpen(false);
+                        onCloseMobile();
+                      }}
+                    >
+                      <span>Front Cover (غلاف أمامي)</span>
+                      {project.pages.some((p) => p.pageType === 'front-cover') && (
+                        <span style={{ fontSize: 9.5, color: '#15803d', fontWeight: 700 }}>
+                          Edit
+                        </span>
+                      )}
+                    </button>
+                    <button
+                      type="button"
+                      data-testid="add-back-cover-btn"
+                      className="btn btn-sm"
+                      style={{ justifyContent: 'space-between', textAlign: 'left' }}
+                      onClick={() => {
+                        addBackCoverPage();
+                        setAddPageMenuOpen(false);
+                        onCloseMobile();
+                      }}
+                    >
+                      <span>Back Cover (غلاف خلفي)</span>
+                      {project.pages.some((p) => p.pageType === 'back-cover') && (
+                        <span style={{ fontSize: 9.5, color: '#15803d', fontWeight: 700 }}>
+                          Edit
+                        </span>
+                      )}
+                    </button>
+                  </div>
+                )}
+              </div>
             </div>
 
             <DndContext
@@ -353,22 +492,28 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
                 items={project.pages.map((p) => p.id)}
                 strategy={verticalListSortingStrategy}
               >
-                {project.pages.map((pg, idx) => (
-                  <SortablePageItem
-                    key={pg.id}
-                    project={project}
-                    page={pg}
-                    index={idx}
-                    active={idx === activePageIndex}
-                    canDelete={project.pages.length > 1}
-                    onSelect={() => {
-                      setActivePageIndex(idx);
-                      onCloseMobile();
-                    }}
-                    onDuplicate={() => duplicatePage(pg.id)}
-                    onDelete={() => deletePage(pg.id)}
-                  />
-                ))}
+                {project.pages.map((pg, idx) => {
+                  const prodPagesCount = project.pages.filter(
+                    (p) => !isCoverPage(p)
+                  ).length;
+                  const canDeletePage = isCoverPage(pg) ? true : prodPagesCount > 1;
+                  return (
+                    <SortablePageItem
+                      key={pg.id}
+                      project={project}
+                      page={pg}
+                      index={idx}
+                      active={idx === activePageIndex}
+                      canDelete={canDeletePage}
+                      onSelect={() => {
+                        setActivePageIndex(idx);
+                        onCloseMobile();
+                      }}
+                      onDuplicate={() => duplicatePage(pg.id)}
+                      onDelete={() => deletePage(pg.id)}
+                    />
+                  );
+                })}
               </SortableContext>
             </DndContext>
           </>
@@ -408,8 +553,14 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
               const placedPages = project.pages
                 .map((pg, idx) => ({
                   pageId: pg.id,
-                  pageNum: computePageDisplayNumber(pg, idx, project.design),
-                  hasIt: pg.placements.some((pl) => pl.productId === prod.id),
+                  pageNum: computeBookPageDisplayNumber(
+                    project.pages,
+                    idx,
+                    project.design
+                  ),
+                  hasIt:
+                    !isCoverPage(pg) &&
+                    pg.placements.some((pl) => pl.productId === prod.id),
                 }))
                 .filter((x) => x.hasIt);
 
@@ -694,6 +845,150 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
                 </div>
               </div>
             ))}
+          </>
+        )}
+
+        {leftTab === 'workspaces' && (
+          <>
+            <div
+              style={{
+                display: 'flex',
+                justifyContent: 'space-between',
+                alignItems: 'center',
+                marginBottom: 8,
+              }}
+            >
+              <span style={{ fontSize: 12, fontWeight: 700, color: '#475569' }}>
+                {(project.workspaces || []).length}{' '}
+                {(project.workspaces || []).length === 1 ? 'Workspace' : 'Workspaces'}
+              </span>
+              <button
+                type="button"
+                className="btn btn-primary btn-sm"
+                data-testid="sidebar-add-workspace-btn"
+                onClick={() => setShowWorkspaceSetupModal(true, null)}
+              >
+                <Plus size={12} /> Add Workspace
+              </button>
+            </div>
+
+            {(project.workspaces || []).length === 0 ? (
+              <div
+                className="product-list-card"
+                style={{ textAlign: 'center', padding: 16, fontSize: 12, color: '#64748b' }}
+              >
+                <div style={{ marginBottom: 8 }}>
+                  No Product Overview Workspaces yet. Create a free-layout A3 or A4
+                  sheet showing all selected UMCO products on one page.
+                </div>
+                <button
+                  type="button"
+                  className="btn btn-sm btn-primary"
+                  onClick={() => setShowWorkspaceSetupModal(true, null)}
+                >
+                  <Plus size={12} /> Add Workspace
+                </button>
+              </div>
+            ) : (
+              (project.workspaces || []).map((ws) => {
+                const isActive =
+                  editorSurface === 'workspace' && activeWorkspaceId === ws.id;
+                const dims = getWorkspaceDimensionsMm(
+                  ws.pageSize,
+                  ws.orientation,
+                  ws.customWidthMm,
+                  ws.customHeightMm
+                );
+                const count =
+                  ws.selectionMode === 'all'
+                    ? project.products.length
+                    : ws.selectedProductIds.length;
+                return (
+                  <div
+                    key={ws.id}
+                    className={`product-list-card ${isActive ? 'active' : ''}`}
+                    style={{
+                      borderColor: isActive ? '#c81d25' : undefined,
+                      background: isActive ? '#fef2f2' : undefined,
+                      cursor: 'pointer',
+                    }}
+                    onClick={() => setEditorSurface('workspace', ws.id)}
+                  >
+                    <div
+                      style={{
+                        display: 'flex',
+                        justifyContent: 'space-between',
+                        alignItems: 'center',
+                        gap: 6,
+                      }}
+                    >
+                      <div style={{ fontSize: 12.5, fontWeight: 700 }}>{ws.name}</div>
+                      <span
+                        style={{
+                          fontSize: 10,
+                          fontWeight: 700,
+                          padding: '2px 6px',
+                          borderRadius: 4,
+                          background: '#fee2e2',
+                          color: '#991b1b',
+                        }}
+                      >
+                        {ws.pageSize} {ws.orientation === 'landscape' ? 'Land' : 'Port'}
+                      </span>
+                    </div>
+                    <div style={{ fontSize: 11, color: '#64748b' }}>
+                      {dims.widthMm} × {dims.heightMm} mm · {count} products · {ws.layoutMode}
+                    </div>
+                    <div
+                      style={{ display: 'flex', gap: 4, marginTop: 4 }}
+                      onClick={(e) => e.stopPropagation()}
+                    >
+                      <button
+                        type="button"
+                        className="btn btn-sm"
+                        style={{ flex: 1 }}
+                        onClick={() => setEditorSurface('workspace', ws.id)}
+                      >
+                        {isActive ? 'Active' : 'Open'}
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-sm"
+                        title="Edit Workspace Setup & Products"
+                        onClick={() => setShowWorkspaceSetupModal(true, ws.id)}
+                      >
+                        <Settings2 size={11} />
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-sm"
+                        title="Duplicate Workspace"
+                        onClick={() => duplicateWorkspace(ws.id)}
+                      >
+                        <Copy size={11} />
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-sm"
+                        style={{ color: '#dc2626' }}
+                        title="Delete Workspace"
+                        onClick={() => {
+                          if (
+                            confirm(
+                              `Delete workspace "${ws.name}"? Original catalog products remain safe.`
+                            )
+                          ) {
+                            deleteWorkspace(ws.id);
+                          }
+                        }}
+                      >
+                        <Trash2 size={11} />
+                      </button>
+                    </div>
+                  </div>
+                );
+              })
+            )}
           </>
         )}
       </div>

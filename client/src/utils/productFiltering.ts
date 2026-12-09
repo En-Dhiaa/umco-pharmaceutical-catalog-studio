@@ -397,8 +397,8 @@ function makePlacementFromProduct(
 }
 
 /**
- * Distributes an ordered product list across fixed-geometry A4 pages with
- * up to 4 products per full page (default fixed layout).
+ * Distributes an ordered product list across fixed-geometry A4 product pages
+ * (4 products per full page), while keeping any Front Cover first and Back Cover last.
  */
 export function buildPagesFromOrderedProducts(
   orderedProducts: Product[],
@@ -406,8 +406,14 @@ export function buildPagesFromOrderedProducts(
   perPage = 4,
   namePrefix = 'Catalog Page'
 ): CatalogPage[] {
+  const frontCovers = existingPages.filter((p) => p.pageType === 'front-cover');
+  const backCovers = existingPages.filter((p) => p.pageType === 'back-cover');
+  const existingProductPages = existingPages.filter(
+    (p) => p.pageType !== 'front-cover' && p.pageType !== 'back-cover'
+  );
+
   const existingPlacementByProduct = new Map<string, PageProductPlacement>();
-  for (const pg of existingPages) {
+  for (const pg of existingProductPages) {
     for (const pl of pg.placements) {
       if (!existingPlacementByProduct.has(pl.productId)) {
         existingPlacementByProduct.set(pl.productId, pl);
@@ -417,21 +423,24 @@ export function buildPagesFromOrderedProducts(
 
   if (orderedProducts.length === 0) {
     return [
+      ...frontCovers,
       {
-        id: existingPages[0]?.id || 'page-empty-1',
+        id: existingProductPages[0]?.id || 'page-empty-1',
         name: `${namePrefix} 1`,
+        pageType: 'product',
         placements: [],
         pageNumberOverride: null,
         designOverride: null,
       },
+      ...backCovers,
     ];
   }
 
-  const pages: CatalogPage[] = [];
+  const productPages: CatalogPage[] = [];
   for (let i = 0; i < orderedProducts.length; i += perPage) {
     const chunk = orderedProducts.slice(i, i + perPage);
     const pageIdx = Math.floor(i / perPage);
-    const reused = existingPages[pageIdx];
+    const reused = existingProductPages[pageIdx];
     const cats = Array.from(
       new Set(chunk.map((p) => p.therapeuticCategory).filter(Boolean))
     );
@@ -439,9 +448,10 @@ export function buildPagesFromOrderedProducts(
       cats.length === 1
         ? `Page ${pageIdx + 1} - ${cats[0]}`
         : `${namePrefix} ${pageIdx + 1}`;
-    pages.push({
+    productPages.push({
       id: reused?.id || `page-org-${pageIdx + 1}`,
       name: autoName,
+      pageType: 'product',
       placements: chunk.map((p) =>
         makePlacementFromProduct(p, existingPlacementByProduct.get(p.id))
       ),
@@ -450,27 +460,31 @@ export function buildPagesFromOrderedProducts(
       locked: reused?.locked,
     });
   }
-  return pages;
+  return [...frontCovers, ...productPages, ...backCovers];
 }
 
 /**
  * Builds an ephemeral non-destructive snapshot of the project containing only
- * the given filtered/sorted products paginated 4-per-page, without modifying
- * the underlying saved catalog book.
+ * the given filtered/sorted products paginated 4-per-page (without cover pages).
  */
 export function buildFilteredProjectSnapshot(
   project: CatalogProject,
   filteredProducts: Product[]
 ): CatalogProject {
+  const productPagesOnly = project.pages.filter(
+    (p) => p.pageType !== 'front-cover' && p.pageType !== 'back-cover'
+  );
   const pages = buildPagesFromOrderedProducts(
     filteredProducts,
-    [],
+    productPagesOnly,
     4,
     'Filtered Page'
-  ).map((pg, idx) => ({
-    ...pg,
-    id: `filtered-page-${idx + 1}`,
-  }));
+  )
+    .filter((p) => p.pageType !== 'front-cover' && p.pageType !== 'back-cover')
+    .map((pg, idx) => ({
+      ...pg,
+      id: `filtered-page-${idx + 1}`,
+    }));
 
   return {
     ...project,

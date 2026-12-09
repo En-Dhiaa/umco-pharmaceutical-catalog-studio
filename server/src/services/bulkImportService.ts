@@ -517,13 +517,18 @@ export function buildResearchReport(project: CatalogProject): ResearchReportRow[
   const prodMap = new Map(project.products.map((p) => [p.id, p]));
   const placementLocation = new Map<string, { pageNumber: string; rowOrder: number }>();
 
-  project.pages.forEach((pg, pIdx) => {
+  let productPageCounter = 0;
+  project.pages.forEach((pg) => {
+    if (pg.pageType === 'front-cover' || pg.pageType === 'back-cover') {
+      return;
+    }
     const num =
       pg.pageNumberOverride ||
-      String((project.design.footer.pageNumberBadge.startNumber ?? 1) + pIdx).padStart(
-        2,
-        '0'
-      );
+      String(
+        (project.design.footer.pageNumberBadge.startNumber ?? 1) +
+          productPageCounter
+      ).padStart(2, '0');
+    productPageCounter += 1;
     pg.placements.forEach((pl, rIdx) => {
       if (!placementLocation.has(pl.productId)) {
         placementLocation.set(pl.productId, { pageNumber: num, rowOrder: rIdx + 1 });

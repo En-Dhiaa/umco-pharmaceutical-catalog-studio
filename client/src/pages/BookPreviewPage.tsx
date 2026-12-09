@@ -4,8 +4,9 @@ import { ArrowLeft, BookOpen, Edit3, FileText, Layers, ZoomIn, ZoomOut } from 'l
 import { useCatalogStore } from '../store/catalogStore';
 import { PharmaceuticalCatalogPage } from '../components/print/PharmaceuticalCatalogPage';
 import {
-  computePageDisplayNumber,
+  computeBookPageDisplayNumber,
   getA4PixelSize,
+  isCoverPage,
 } from '../utils/layoutEngine';
 import {
   buildFilteredProjectSnapshot,
@@ -85,6 +86,9 @@ export const BookPreviewPage: React.FC = () => {
 
   const { widthPx, heightPx } = getA4PixelSize();
 
+  const productPagesCount = project.pages.filter((p) => !isCoverPage(p)).length;
+  const coverCount = project.pages.length - productPagesCount;
+
   return (
     <div className="book-preview-shell">
       <header className="studio-toolbar" style={{ position: 'sticky', top: 0 }}>
@@ -97,7 +101,11 @@ export const BookPreviewPage: React.FC = () => {
           </button>
           <span style={{ fontWeight: 700, fontSize: 13.5 }}>
             {viewMode === 'filtered' ? 'Filtered Preview' : 'Complete Book Preview'} —{' '}
-            {displayProject.name} ({displayProject.pages.length} pages)
+            {displayProject.name} (
+            {viewMode === 'filtered'
+              ? `${displayProject.pages.length} pages`
+              : `${productPagesCount} product pages${coverCount > 0 ? ` + ${coverCount} cover(s)` : ''}`}
+            )
           </span>
         </div>
 
@@ -154,7 +162,17 @@ export const BookPreviewPage: React.FC = () => {
 
       <div className="book-preview-grid">
         {displayProject.pages.map((page, index) => {
-          const num = computePageDisplayNumber(page, index, displayProject.design);
+          const isCover = isCoverPage(page);
+          const num = computeBookPageDisplayNumber(
+            displayProject.pages,
+            index,
+            displayProject.design
+          );
+          const caption = isCover
+            ? page.pageType === 'front-cover'
+              ? `Front Cover — ${page.name}`
+              : `Back Cover — ${page.name}`
+            : `Page ${num} — ${page.name}`;
           return (
             <div key={page.id} className="book-preview-card">
               <div
@@ -196,9 +214,7 @@ export const BookPreviewPage: React.FC = () => {
                   fontWeight: 600,
                 }}
               >
-                <span>
-                  Page {num} — {page.name}
-                </span>
+                <span>{caption}</span>
                 <button
                   className="btn btn-sm"
                   onClick={() => {

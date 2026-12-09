@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import {
   DndContext,
   PointerSensor,
@@ -16,14 +16,17 @@ import { CSS } from '@dnd-kit/utilities';
 import {
   AlertTriangle,
   GripVertical,
+  Image as ImageIcon,
   Plus,
   SlidersHorizontal,
   Trash2,
+  Upload,
   X,
 } from 'lucide-react';
 import { useCatalogStore } from '../../store/catalogStore';
-import { analyzePageLayout } from '../../utils/layoutEngine';
+import { analyzePageLayout, isCoverPage } from '../../utils/layoutEngine';
 import { ProductInspector } from './ProductInspector';
+import { WorkspaceInspector } from './WorkspaceInspector';
 import {
   ColumnHeadingsInspector,
   FooterInspector,
@@ -163,10 +166,14 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
 }) => {
   const {
     project,
+    assets,
     activePageIndex,
     selectedTarget,
     selectTarget,
     updatePageMeta,
+    updateCoverImage,
+    uploadAssetFile,
+    deletePage,
     updateDesign,
     reorderPlacements,
     movePlacementToPage,
@@ -174,27 +181,64 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
     removePlacement,
     addProduct,
     setShowDesignSettingsModal,
+    editorSurface,
+    setEditorSurface,
   } = useCatalogStore();
 
   const [selectedPlacementIds, setSelectedPlacementIds] = useState<string[]>([]);
   const [batchTargetPageId, setBatchTargetPageId] = useState<string>('');
+  const coverUploadRef = useRef<HTMLInputElement | null>(null);
 
   const sensors = useSensors(
     useSensor(PointerSensor, { activationConstraint: { distance: 5 } })
   );
 
   if (!project) return null;
+
+  if (editorSurface === 'workspace') {
+    return (
+      <aside className={`right-panel ${mobileOpen ? '' : 'mobile-closed'}`}>
+        <div className="right-panel-header">
+          <h2>Full Design Control</h2>
+          <div style={{ display: 'flex', gap: 4 }}>
+            <button
+              className="btn btn-sm"
+              style={{ height: 24, padding: '0 6px' }}
+              onClick={() => setEditorSurface('catalog')}
+            >
+              Catalog Book
+            </button>
+            <button
+              className="btn btn-sm hide-on-desktop"
+              style={{ height: 24, padding: '0 6px' }}
+              onClick={onCloseMobile}
+            >
+              <X size={13} />
+            </button>
+          </div>
+        </div>
+        <div className="right-panel-body">
+          <WorkspaceInspector />
+        </div>
+      </aside>
+    );
+  }
+
   const page = project.pages[activePageIndex];
   if (!page) return null;
 
+  const isCover = isCoverPage(page);
   const analysis = analyzePageLayout(project, page);
   const selectedProduct =
     selectedTarget?.type === 'product'
       ? project.products.find((p) => p.id === selectedTarget.productId)
       : null;
 
-  const title =
-    selectedTarget?.type === 'product' && selectedProduct
+  const title = isCover
+    ? page.pageType === 'front-cover'
+      ? 'Front Cover (الغلاف الأمامي)'
+      : 'Back Cover (الغلاف الخلفي)'
+    : selectedTarget?.type === 'product' && selectedProduct
       ? `Product: ${selectedProduct.productName}`
       : selectedTarget?.type === 'header'
         ? 'Header Inspector'
@@ -243,7 +287,206 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
       </div>
 
       <div className="right-panel-body">
-        {selectedTarget?.type === 'product' && selectedProduct ? (
+        {isCover ? (
+          <>
+            <div className="prop-section">
+              <div className="prop-section-title">
+                <span>
+                  {page.pageType === 'front-cover'
+                    ? 'Front Cover Image'
+                    : 'Back Cover Image'}
+                </span>
+              </div>
+              <div
+                style={{
+                  fontSize: 11.5,
+                  color: '#475569',
+                  background: '#f8fafc',
+                  border: '1px solid #e2e8f0',
+                  borderRadius: 6,
+                  padding: 8,
+                }}
+              >
+                Covers render as standalone A4 pages without product tables, headers, footers, or page numbers. Full Design global typography/colors never modify covers.
+              </div>
+
+              <div className="field-row">
+                <label className="field-label">Cover Title</label>
+                <input
+                  className="input"
+                  value={page.name}
+                  onChange={(e) =>
+                    updatePageMeta(page.id, { name: e.target.value })
+                  }
+                />
+              </div>
+
+              <input
+                ref={coverUploadRef}
+                type="file"
+                accept=".png,.jpg,.jpeg,.webp,.svg"
+                style={{ display: 'none' }}
+                onChange={async (e) => {
+                  const file = e.target.files?.[0];
+                  if (!file) return;
+                  const asset = await uploadAssetFile(
+                    file,
+                    'other',
+                    `${page.pageType === 'front-cover' ? 'Front Cover' : 'Back Cover'} - ${file.name}`
+                  );
+                  updateCoverImage(page.id, {
+                    url: asset.url,
+                    assetId: asset.id,
+                    fit: page.coverImage?.fit || 'contain',
+                    backgroundColor: page.coverImage?.backgroundColor || '#ffffff',
+                    alt: asset.name,
+                  });
+                  e.target.value = '';
+                }}
+              />
+
+              <div style={{ display: 'flex', gap: 6 }}>
+                <button
+                  type="button"
+                  data-testid="upload-cover-image-btn"
+                  className="btn btn-primary btn-sm"
+                  style={{ flex: 1 }}
+                  onClick={() => coverUploadRef.current?.click()}
+                >
+                  <Upload size={12} />{' '}
+                  {page.coverImage?.url ? 'Replace Cover Image' : 'Upload Cover Image'}
+                </button>
+                {page.coverImage?.url && (
+                  <button
+                    type="button"
+                    data-testid="remove-cover-image-btn"
+                    className="btn btn-sm"
+                    style={{ color: '#dc2626' }}
+                    onClick={() => updateCoverImage(page.id, null)}
+                    title="Remove Cover Image"
+                  >
+                    <Trash2 size={12} /> Remove
+                  </button>
+                )}
+              </div>
+
+              <div className="field-row">
+                <label className="field-label">Or Choose Uploaded Image</label>
+                <select
+                  className="select"
+                  value={page.coverImage?.url || ''}
+                  onChange={(e) => {
+                    const url = e.target.value;
+                    if (!url) {
+                      updateCoverImage(page.id, null);
+                      return;
+                    }
+                    const asset = assets.find((a) => a.url === url);
+                    updateCoverImage(page.id, {
+                      url,
+                      assetId: asset?.id,
+                      fit: page.coverImage?.fit || 'contain',
+                      backgroundColor: page.coverImage?.backgroundColor || '#ffffff',
+                      alt: asset?.name || page.name,
+                    });
+                  }}
+                >
+                  <option value="">-- Select uploaded asset --</option>
+                  {assets.map((a) => (
+                    <option key={a.id} value={a.url}>
+                      {a.name} ({a.category})
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              {page.coverImage?.url && (
+                <>
+                  <div
+                    style={{
+                      border: '1px solid #e2e8f0',
+                      borderRadius: 6,
+                      padding: 6,
+                      background: page.coverImage.backgroundColor || '#ffffff',
+                      height: 140,
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      overflow: 'hidden',
+                    }}
+                  >
+                    <img
+                      src={page.coverImage.url}
+                      alt={page.coverImage.alt || page.name}
+                      style={{
+                        maxWidth: '100%',
+                        maxHeight: '100%',
+                        objectFit: page.coverImage.fit === 'cover' ? 'cover' : 'contain',
+                      }}
+                    />
+                  </div>
+
+                  <div className="field-row">
+                    <label className="field-label">Image Scaling Mode</label>
+                    <select
+                      className="select"
+                      value={page.coverImage.fit}
+                      onChange={(e) =>
+                        updateCoverImage(page.id, {
+                          ...page.coverImage!,
+                          fit: e.target.value as 'contain' | 'cover',
+                        })
+                      }
+                    >
+                      <option value="contain">Contain (Full Image, No Crop — Recommended)</option>
+                      <option value="cover">Cover (Fill A4 Edge-to-Edge)</option>
+                    </select>
+                  </div>
+
+                  <div className="field-row">
+                    <label className="field-label">Page Backdrop Color</label>
+                    <div className="color-input-row">
+                      <input
+                        type="color"
+                        className="color-swatch"
+                        value={page.coverImage.backgroundColor || '#ffffff'}
+                        onChange={(e) =>
+                          updateCoverImage(page.id, {
+                            ...page.coverImage!,
+                            backgroundColor: e.target.value,
+                          })
+                        }
+                      />
+                      <input
+                        className="input"
+                        value={page.coverImage.backgroundColor || '#ffffff'}
+                        onChange={(e) =>
+                          updateCoverImage(page.id, {
+                            ...page.coverImage!,
+                            backgroundColor: e.target.value,
+                          })
+                        }
+                      />
+                    </div>
+                  </div>
+                </>
+              )}
+
+              <button
+                type="button"
+                className="btn btn-sm"
+                style={{ color: '#dc2626', marginTop: 6 }}
+                onClick={() => {
+                  if (confirm(`Delete "${page.name}" from the book?`)) {
+                    deletePage(page.id);
+                  }
+                }}
+              >
+                <Trash2 size={12} /> Delete Cover Page
+              </button>
+            </div>
+          </>
+        ) : selectedTarget?.type === 'product' && selectedProduct ? (
           <ProductInspector
             product={selectedProduct}
             placementId={selectedTarget.placementId}
@@ -372,10 +615,10 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
                     onChange={(e) => setBatchTargetPageId(e.target.value)}
                   >
                     {project.pages
-                      .filter((p) => p.id !== page.id)
+                      .filter((p) => p.id !== page.id && !isCoverPage(p))
                       .map((pg, i) => (
                         <option key={pg.id} value={pg.id}>
-                          {pg.name} (Page {i + 1})
+                          {pg.name} (Product Page {i + 1})
                         </option>
                       ))}
                   </select>
@@ -431,11 +674,13 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
                               rowCalc?.alternativeOverflowRisk
                           )}
                           checked={isChecked}
-                          availablePages={project.pages.map((p, i) => ({
-                            id: p.id,
-                            name: p.name,
-                            index: i,
-                          }))}
+                          availablePages={project.pages
+                            .filter((p) => !isCoverPage(p))
+                            .map((p, i) => ({
+                              id: p.id,
+                              name: p.name,
+                              index: i,
+                            }))}
                           currentPageId={page.id}
                           onToggleChecked={() =>
                             setSelectedPlacementIds((prev) =>
@@ -493,9 +738,15 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
                 </button>
                 <button
                   className="btn btn-sm"
-                  onClick={() => setShowDesignSettingsModal(true)}
+                  onClick={() => setShowDesignSettingsModal(true, 'fullDesign')}
                 >
                   <SlidersHorizontal size={12} /> Full Design
+                </button>
+                <button
+                  className="btn btn-sm"
+                  onClick={() => setShowDesignSettingsModal(true, 'background')}
+                >
+                  <ImageIcon size={12} /> Background
                 </button>
               </div>
             </div>
