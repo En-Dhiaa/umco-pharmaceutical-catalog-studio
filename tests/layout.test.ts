@@ -16,6 +16,7 @@ import { createDefaultFullDesign } from '../shared/defaults.js';
 import {
   buildFilteredProjectSnapshot,
   buildPagesFromOrderedProducts,
+  buildSmartOrganizePlan,
   classifyProductForms,
   filterProducts,
   getAvailableFilters,
@@ -28,6 +29,8 @@ import {
   resolveOrderedWorkspaceDisplayItems,
   resolveOrderedWorkspaceProducts,
 } from '../client/src/utils/workspaceEngine.js';
+import { useToastStore } from '../client/src/store/toastStore.js';
+import { playSound } from '../client/src/utils/sound.js';
 import {
   createDefaultWorkspace,
   getWorkspaceDimensionsMm,
@@ -430,5 +433,117 @@ describe('Product Overview Workspace Engine', () => {
     const restoredItems = resolveOrderedWorkspaceDisplayItems(demo, ws);
     expect(restoredItems.some((it) => it.product.id === p2.id)).toBe(true);
     expect(restoredItems).toHaveLength(5);
+  });
+
+  it('caps toast notifications at 4, sets proper default durations, and keeps playSound SSR-safe', () => {
+    const store = useToastStore.getState();
+    store.clear();
+
+    const ids: string[] = [];
+    for (let i = 1; i <= 6; i++) {
+      ids.push(
+        store.push({
+          kind: i === 6 ? 'error' : 'success',
+          title: `Toast ${i}`,
+          durationMs: 0,
+        })
+      );
+    }
+
+    const active = useToastStore.getState().toasts;
+    expect(active).toHaveLength(4);
+    expect(active.map((t) => t.title)).toEqual([
+      'Toast 3',
+      'Toast 4',
+      'Toast 5',
+      'Toast 6',
+    ]);
+
+    const errToast = store.push({ kind: 'error', title: 'Network Error' });
+    const infoToast = store.push({ kind: 'info', title: 'Info Notice' });
+    const current = useToastStore.getState().toasts;
+    expect(current.find((t) => t.id === errToast)?.durationMs).toBe(6500);
+    expect(current.find((t) => t.id === infoToast)?.durationMs).toBe(3500);
+
+    store.dismiss(errToast);
+    expect(
+      useToastStore.getState().toasts.some((t) => t.id === errToast)
+    ).toBe(false);
+    store.clear();
+    expect(useToastStore.getState().toasts).toHaveLength(0);
+
+    // Safe no-op in Node without Web Audio API
+    expect(() => playSound('success')).not.toThrow();
+    expect(playSound('error')).toBe(false);
+  });
+
+  it('auto-discovers arbitrary dosage forms dynamically, searches/sorts custom fields, and builds undo-safe Smart Organize plans respecting locked items', () => {
+    const demo = createDemoProject();
+    demo.customFieldDefinitions = [
+      {
+        id: 'cf-price',
+        key: 'price',
+        label: 'Price',
+        type: 'currency',
+        currencySymbol: '$',
+        visible: true,
+        showInCatalogPrint: true,
+        order: 0,
+      },
+      {
+        id: 'cf-sku',
+        key: 'sku',
+        label: 'SKU',
+        type: 'text',
+        visible: true,
+        showInCatalogPrint: false,
+        order: 1,
+      },
+    ];
+
+    // Add an arbitrary new dosage form ("Suppository") & custom field values
+    const extraProd: Product = {
+      ...structuredClone(demo.products[0]),
+      id: 'prod-supp-1',
+      productName: 'PROCTO-SUPP',
+      productNameArabic: 'تحميلة شرجية',
+      dosageForm: 'Suppository',
+      therapeuticCategory: 'Anorectal & Proctology',
+      locked: true,
+      customFields: { price: 8.5, sku: 'UM-990' },
+    };
+    demo.products[0].customFields = { price: 18, sku: 'UM-101' };
+    demo.products[1].customFields = { price: 12, sku: 'UM-102' };
+    demo.products[2].customFields = { price: 25, sku: 'UM-103' };
+    demo.products[3].customFields = { price: 5, sku: 'UM-104' };
+    demo.products.push(extraProd);
+    demo.pages[0].placements.push({
+      placementId: 'plc-supp-1',
+      productId: extraProd.id,
+      rowHeightMm: null,
+      locked: true,
+    });
+
+    // Dynamic form discovery picks up "Suppository" automatically without hardcoding
+    const avail = getAvailableFilters(demo.products);
+    expect(avail.forms.some((f) => f.label === 'Suppository' && f.count === 1)).toBe(true);
+
+    // Search & Sort by custom field ("UM-990" & priceAsc)
+    const skuMatch = filterProducts(demo.products, { query: 'UM-990' });
+    expect(skuMatch.map((p) => p.productName)).toEqual(['PROCTO-SUPP']);
+
+    const byPrice = sortProducts(demo.products, 'priceAsc', demo);
+    expect(byPrice[0].productName).toBe('ADAPALEN'); // $5 lowest
+    expect(byPrice[byPrice.length - 1].productName).toBe('Neproct'); // $25 highest
+
+    // Smart Organize Plan previews moves & keeps locked item at its exact page/slot
+    const plan = buildSmartOrganizePlan(demo, {
+      primaryRule: 'nameAsc',
+      respectLockedPositions: true,
+    });
+    expect(plan.totalProducts).toBe(5);
+    expect(plan.pagesAfter).toBe(2);
+    expect(plan.lockedPreservedCount).toBe(1);
+    expect(plan.movedProducts.length).toBeGreaterThanOrEqual(1);
   });
 });

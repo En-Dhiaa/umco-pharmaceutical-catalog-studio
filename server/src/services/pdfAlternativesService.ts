@@ -76,17 +76,35 @@ export async function extractPdfAlternativesFromFile(
     );
   }
 
-  const scriptPath = path.join(
-    ROOT_DIR,
-    'server',
-    'scripts',
-    'extract_pdf_alternatives.py'
-  );
-  const { stdout } = await execFileAsync('python', [scriptPath, targetPath], {
-    maxBuffer: 10 * 1024 * 1024,
-    encoding: 'utf8',
-    env: { ...process.env, PYTHONUTF8: '1' },
-  });
+  const scriptsDir = process.env.UMCO_SCRIPTS_DIR
+    ? path.resolve(process.env.UMCO_SCRIPTS_DIR)
+    : path.join(ROOT_DIR, 'server', 'scripts');
+  const scriptPath = path.join(scriptsDir, 'extract_pdf_alternatives.py');
+  if (!fs.existsSync(scriptPath)) {
+    throw new Error(`PDF extraction helper script not found: ${scriptPath}`);
+  }
+
+  let stdout: string;
+  try {
+    ({ stdout } = await execFileAsync('python', [scriptPath, targetPath], {
+      maxBuffer: 10 * 1024 * 1024,
+      encoding: 'utf8',
+      env: { ...process.env, PYTHONUTF8: '1' },
+    }));
+  } catch (err) {
+    const e = err as NodeJS.ErrnoException & { stderr?: string };
+    if (e.code === 'ENOENT') {
+      throw new Error(
+        'Python runtime (python) was not found on this PC. PDF alternatives extraction requires Python 3 with pymupdf installed.'
+      );
+    }
+    if (e.stderr && /No module named ['"]fitz['"]/i.test(e.stderr)) {
+      throw new Error(
+        'Python package "pymupdf" is required for PDF alternatives extraction. Install it with: pip install pymupdf'
+      );
+    }
+    throw err;
+  }
 
   const parsed = JSON.parse(stdout) as Omit<ExtractedPdfResult, 'sourcePdfPath'>;
   return {

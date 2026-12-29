@@ -1,6 +1,7 @@
 import type {
   CatalogPage,
   CatalogProject,
+  CustomFieldDefinition,
   PageDesignSettings,
   Product,
 } from '@shared/types';
@@ -122,7 +123,8 @@ export interface PageLayoutAnalysis {
 
 export function estimateProductMinHeightMm(
   product: Product,
-  design: PageDesignSettings
+  design: PageDesignSettings,
+  customFieldDefs: CustomFieldDefinition[] = []
 ): {
   minHeightMm: number;
   detailsEstMm: number;
@@ -160,6 +162,15 @@ export function estimateProductMinHeightMm(
       .reduce((acc, line) => acc + Math.max(1, Math.ceil(line.length / 26)), 0);
     const totalLines = Math.max(explicitLines, charWrappedLines);
     detailsContentMm += totalLines * (rs.arabicDescFontSizePt * 0.3527 * ds.arabicDescLineHeight) + 2;
+  }
+
+  const visiblePrintCustomFields = customFieldDefs.filter((f) => {
+    if (!f.visible || !f.showInCatalogPrint) return false;
+    const val = product.customFields?.[f.key];
+    return val !== undefined && val !== '' && val !== false;
+  });
+  if (visiblePrintCustomFields.length > 0) {
+    detailsContentMm += Math.ceil(visiblePrintCustomFields.length / 2) * 4.5 + 1.5;
   }
 
   const altCount = Math.max(1, product.alternatives.length);
@@ -229,7 +240,11 @@ export function analyzePageLayout(
         alternativesEstMm: 20,
       };
     }
-    const est = estimateProductMinHeightMm(product, design);
+    const est = estimateProductMinHeightMm(
+      product,
+      design,
+      project.customFieldDefinitions || []
+    );
     return { placement: pl, product, ...est };
   });
 

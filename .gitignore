@@ -11,6 +11,9 @@ storage/tmp/
 .env
 .env.*
 !.env.example
+dist-desktop/
+desktop/assets/icon.png
+desktop/assets/icon.ico
 *.log
 *.docx
 صورة للاصناف كلها.jpg

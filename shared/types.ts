@@ -191,6 +191,31 @@ export interface ProductResearchMeta {
   notes?: string;
 }
 
+export type CustomFieldType =
+  | 'text'
+  | 'number'
+  | 'currency'
+  | 'select'
+  | 'boolean'
+  | 'date'
+  | 'textarea';
+
+export type CustomFieldValue = string | number | boolean;
+
+export interface CustomFieldDefinition {
+  id: string;
+  key: string;
+  label: string;
+  labelAr?: string;
+  type: CustomFieldType;
+  required?: boolean;
+  visible: boolean;
+  showInCatalogPrint: boolean;
+  options?: string[];
+  currencySymbol?: string;
+  order: number;
+}
+
 export interface Product {
   id: string;
   productName: string;
@@ -218,6 +243,7 @@ export interface Product {
     | 'needs_classification';
   imageMatch?: ProductImageMatchMeta;
   research?: ProductResearchMeta;
+  customFields?: Record<string, CustomFieldValue>;
   createdAt: string;
   updatedAt: string;
 }
@@ -528,6 +554,7 @@ export interface WorkspaceCardOverride {
   cardBorderColor?: string;
   textAlign?: TextAlign;
   elementOrder?: WorkspaceCardElementKey[];
+  hiddenElements?: WorkspaceCardElementKey[];
 }
 
 export interface WorkspaceDesignSettings {
@@ -651,6 +678,7 @@ export interface CatalogProject {
   unmatchedPdfAlternatives?: UnmatchedPdfAlternative[];
   originalProductOrder?: string[];
   pdfAlternativesMeta?: PdfAlternativesImportMeta;
+  customFieldDefinitions?: CustomFieldDefinition[];
   createdAt: string;
   updatedAt: string;
 }
@@ -700,6 +728,9 @@ export interface PageTemplate {
   createdAt: string;
 }
 
+export type ExportPaperSize = 'A4' | 'A3' | 'Letter' | 'Legal' | 'custom';
+export type ExportOrientation = 'portrait' | 'landscape';
+
 export interface ExportRequest {
   projectId: string;
   format: 'pdf' | 'png' | 'jpg' | 'images-zip';
@@ -707,8 +738,22 @@ export interface ExportRequest {
   currentPageIndex?: number;
   selectedPageIds?: string[];
   pageRange?: string;
+  paperSize?: ExportPaperSize;
+  orientation?: ExportOrientation;
+  customWidthMm?: number;
+  customHeightMm?: number;
+  dpi?: number;
   jpgQuality?: number;
   transparentBackground?: boolean;
+  marginOverrideMm?: {
+    top: number;
+    right: number;
+    bottom: number;
+    left: number;
+  };
+  backgroundColorOverride?: string;
+  embedFonts?: boolean;
+  preserveVectorText?: boolean;
   fileName?: string;
   liveProjectSnapshot?: CatalogProject;
 }
@@ -719,6 +764,7 @@ export interface WorkspaceExportRequest {
   format: 'pdf' | 'png' | 'jpg' | 'images-zip';
   scope: 'all' | 'current';
   currentPageIndex?: number;
+  dpi?: number;
   jpgQuality?: number;
   transparentBackground?: boolean;
   fileName?: string;

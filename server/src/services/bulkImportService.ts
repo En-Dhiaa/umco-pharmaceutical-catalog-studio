@@ -241,11 +241,20 @@ except Exception as e:
       tables: parsed.tables || [],
     };
   } catch (err) {
+    const e = err as NodeJS.ErrnoException & { stderr?: string };
+    let message =
+      err instanceof Error ? err.message : 'DOCX extraction failed';
+    if (e.code === 'ENOENT') {
+      message =
+        'Python runtime (python) was not found on this PC. Encrypted Word (.docx) extraction requires Python 3 with msoffcrypto-tool and python-docx.';
+    } else if (e.stderr && /No module named/i.test(e.stderr)) {
+      message = `Missing Python library for Word extraction (${e.stderr.trim()}). Install msoffcrypto-tool and python-docx.`;
+    }
     return {
       attempted: true,
       filePath: docxPath,
       status: 'error',
-      message: err instanceof Error ? err.message : 'DOCX extraction failed',
+      message,
       paragraphs: [],
       tables: [],
     };

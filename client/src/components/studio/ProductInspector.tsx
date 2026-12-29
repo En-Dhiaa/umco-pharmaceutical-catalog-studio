@@ -366,6 +366,7 @@ export const ProductInspector: React.FC<ProductInspectorProps> = ({
     setPlacementRowHeight,
     removePlacement,
     movePlacementToPage,
+    setShowCustomFieldsModal,
   } = useCatalogStore();
 
   const [sectionTab, setSectionTab] = useState<
@@ -874,6 +875,156 @@ export const ProductInspector: React.FC<ProductInspectorProps> = ({
                 }
               />
             </div>
+          </div>
+
+          {/* Extensible Custom Fields */}
+          <div
+            style={{
+              marginTop: 6,
+              paddingTop: 8,
+              borderTop: '1px solid #e2e8f0',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: 6,
+            }}
+          >
+            <div className="prop-section-title">
+              <span>Custom Fields</span>
+              <button
+                type="button"
+                className="btn btn-sm"
+                data-testid="manage-custom-fields-btn"
+                style={{ height: 22, padding: '0 7px', fontSize: 10.5 }}
+                onClick={() => setShowCustomFieldsModal(true)}
+              >
+                + Manage Fields
+              </button>
+            </div>
+            {(project?.customFieldDefinitions || []).filter((f) => f.visible).length === 0 ? (
+              <div style={{ fontSize: 11, color: '#64748b' }}>
+                No active custom fields. Click <strong>+ Manage Fields</strong> to add Price, SKU, Manufacturer, Pack Size, or custom columns.
+              </div>
+            ) : (
+              (project?.customFieldDefinitions || [])
+                .filter((f) => f.visible)
+                .sort((a, b) => a.order - b.order)
+                .map((field) => {
+                  const val = product.customFields?.[field.key];
+                  const isMissingRequired =
+                    field.required &&
+                    (val === undefined || val === '' || val === null);
+
+                  const setVal = (nextVal: string | number | boolean) => {
+                    updateProduct(product.id, {
+                      customFields: {
+                        ...(product.customFields || {}),
+                        [field.key]: nextVal,
+                      },
+                    });
+                  };
+
+                  return (
+                    <div key={field.id} className="field-row">
+                      <label className="field-label">
+                        {field.label}
+                        {field.labelAr ? ` (${field.labelAr})` : ''}
+                        {field.required && (
+                          <span style={{ color: '#dc2626', marginLeft: 3 }}>*</span>
+                        )}
+                        {field.showInCatalogPrint && (
+                          <span
+                            style={{
+                              marginLeft: 5,
+                              fontSize: 9.5,
+                              color: '#0369a1',
+                              fontWeight: 700,
+                            }}
+                          >
+                            • In Print
+                          </span>
+                        )}
+                      </label>
+                      {field.type === 'boolean' ? (
+                        <label
+                          style={{
+                            display: 'flex',
+                            alignItems: 'center',
+                            gap: 6,
+                            fontSize: 12,
+                            cursor: 'pointer',
+                          }}
+                        >
+                          <input
+                            type="checkbox"
+                            data-testid={`cf-input-${field.key}`}
+                            checked={Boolean(val)}
+                            onChange={(e) => setVal(e.target.checked)}
+                          />
+                          Enabled
+                        </label>
+                      ) : field.type === 'select' ? (
+                        <select
+                          className="select"
+                          data-testid={`cf-input-${field.key}`}
+                          value={String(val ?? '')}
+                          onChange={(e) => setVal(e.target.value)}
+                        >
+                          <option value="">— Select —</option>
+                          {(field.options || []).map((opt) => (
+                            <option key={opt} value={opt}>
+                              {opt}
+                            </option>
+                          ))}
+                        </select>
+                      ) : field.type === 'textarea' ? (
+                        <textarea
+                          className="textarea"
+                          dir="auto"
+                          rows={2}
+                          data-testid={`cf-input-${field.key}`}
+                          value={String(val ?? '')}
+                          onChange={(e) => setVal(e.target.value)}
+                        />
+                      ) : (
+                        <input
+                          className="input"
+                          dir="auto"
+                          data-testid={`cf-input-${field.key}`}
+                          type={
+                            field.type === 'number' || field.type === 'currency'
+                              ? 'number'
+                              : field.type === 'date'
+                                ? 'date'
+                                : 'text'
+                          }
+                          step={field.type === 'currency' ? '0.01' : undefined}
+                          value={val === undefined ? '' : String(val)}
+                          placeholder={
+                            field.type === 'currency'
+                              ? `0.00 ${field.currencySymbol || '$'}`
+                              : `Enter ${field.label}...`
+                          }
+                          onChange={(e) => {
+                            if (
+                              (field.type === 'number' || field.type === 'currency') &&
+                              e.target.value !== ''
+                            ) {
+                              setVal(Number(e.target.value));
+                            } else {
+                              setVal(e.target.value);
+                            }
+                          }}
+                        />
+                      )}
+                      {isMissingRequired && (
+                        <span style={{ fontSize: 10.5, color: '#dc2626' }}>
+                          Required field
+                        </span>
+                      )}
+                    </div>
+                  );
+                })
+            )}
           </div>
         </div>
       )}

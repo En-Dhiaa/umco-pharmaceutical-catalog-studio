@@ -14,6 +14,7 @@ import {
   sortProducts,
 } from '../utils/productFiltering';
 import { ExportModal } from '../components/studio/ExportModal';
+import { ToastHost } from '../components/common/ToastHost';
 
 export const BookPreviewPage: React.FC = () => {
   const { projectId } = useParams<{ projectId: string }>();
@@ -28,6 +29,8 @@ export const BookPreviewPage: React.FC = () => {
     filterFormCategory,
     filterTherapeuticCategory,
     filterSubcategory,
+    filterCustomFieldKey,
+    filterCustomFieldValue,
     filterSortBy,
     viewMode,
     setViewMode,
@@ -45,7 +48,8 @@ export const BookPreviewPage: React.FC = () => {
     Boolean(searchProductQuery.trim()) ||
     filterFormCategory !== 'all' ||
     filterTherapeuticCategory !== 'all' ||
-    filterSubcategory !== 'all';
+    filterSubcategory !== 'all' ||
+    filterCustomFieldKey !== 'all';
 
   const displayProject = useMemo(() => {
     if (!project) return null;
@@ -57,6 +61,8 @@ export const BookPreviewPage: React.FC = () => {
             formCategory: filterFormCategory,
             therapeuticCategory: filterTherapeuticCategory,
             subcategory: filterSubcategory,
+            customFieldKey: filterCustomFieldKey,
+            customFieldValue: filterCustomFieldValue,
           }),
           filterSortBy,
           project
@@ -73,6 +79,8 @@ export const BookPreviewPage: React.FC = () => {
     filterFormCategory,
     filterTherapeuticCategory,
     filterSubcategory,
+    filterCustomFieldKey,
+    filterCustomFieldValue,
     filterSortBy,
   ]);
 
@@ -233,6 +241,7 @@ export const BookPreviewPage: React.FC = () => {
       </div>
 
       <ExportModal defaultFormat="pdf" defaultScope={exportScope} />
+      <ToastHost />
     </div>
   );
 };

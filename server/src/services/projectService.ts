@@ -162,7 +162,10 @@ export function getProject(db: DatabaseSync, id: string): CatalogProject | null 
   const projectMeta = row.project_meta_json
     ? (JSON.parse(row.project_meta_json) as Pick<
         CatalogProject,
-        'unmatchedPdfAlternatives' | 'originalProductOrder' | 'pdfAlternativesMeta'
+        | 'unmatchedPdfAlternatives'
+        | 'originalProductOrder'
+        | 'pdfAlternativesMeta'
+        | 'customFieldDefinitions'
       >)
     : {};
 
@@ -184,6 +187,9 @@ export function getProject(db: DatabaseSync, id: string): CatalogProject | null 
       : {}),
     ...(projectMeta.pdfAlternativesMeta !== undefined
       ? { pdfAlternativesMeta: projectMeta.pdfAlternativesMeta }
+      : {}),
+    ...(projectMeta.customFieldDefinitions !== undefined
+      ? { customFieldDefinitions: projectMeta.customFieldDefinitions }
       : {}),
     createdAt: row.created_at,
     updatedAt: row.updated_at,
@@ -249,6 +255,7 @@ export function saveProject(
     unmatchedPdfAlternatives: updated.unmatchedPdfAlternatives,
     originalProductOrder: updated.originalProductOrder,
     pdfAlternativesMeta: updated.pdfAlternativesMeta,
+    customFieldDefinitions: updated.customFieldDefinitions,
   };
 
   db.exec('BEGIN');
@@ -292,6 +299,7 @@ export function saveProject(
         importStatus: prod.importStatus,
         imageMatch: prod.imageMatch,
         research: prod.research,
+        customFields: prod.customFields,
       };
       insertProduct.run(
         prod.id,

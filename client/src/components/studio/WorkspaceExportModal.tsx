@@ -10,6 +10,7 @@ import {
 } from 'lucide-react';
 import type { WorkspaceExportRequest } from '@shared/types';
 import { api } from '../../api/client';
+import { notify } from '../../utils/notify';
 import { useCatalogStore } from '../../store/catalogStore';
 import { buildWorkspaceLayoutPlan } from '../../utils/workspaceEngine';
 import { ProductOverviewWorkspaceRenderer } from '../print/ProductOverviewWorkspaceRenderer';
@@ -41,6 +42,7 @@ export const WorkspaceExportModal: React.FC = () => {
   const [format, setFormat] =
     useState<WorkspaceExportRequest['format']>('pdf');
   const [scope, setScope] = useState<WorkspaceExportRequest['scope']>('all');
+  const [dpi, setDpi] = useState<number>(300);
   const [jpgQuality, setJpgQuality] = useState(92);
   const [transparentBackground, setTransparentBackground] = useState(false);
   const [fileName, setFileName] = useState('');
@@ -79,6 +81,7 @@ export const WorkspaceExportModal: React.FC = () => {
         format,
         scope,
         currentPageIndex: activeWorkspacePageIndex,
+        dpi,
         jpgQuality,
         transparentBackground: canTransparentPng ? transparentBackground : false,
         fileName: fileName.trim() || workspace.name,
@@ -95,11 +98,14 @@ export const WorkspaceExportModal: React.FC = () => {
       a.remove();
       setTimeout(() => URL.revokeObjectURL(url), 5000);
 
-      setSuccessMsg(
-        `Exported ${res.pageCount} workspace ${res.pageCount === 1 ? 'page' : 'pages'} as ${res.fileName}`
-      );
+      const msg = `Exported ${res.pageCount} workspace ${res.pageCount === 1 ? 'page' : 'pages'} as ${res.fileName}`;
+      setSuccessMsg(msg);
+      notify.success('Workspace export ready', msg, { nativeWhenHidden: true });
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Workspace export failed');
+      const msg =
+        err instanceof Error ? err.message : 'Workspace export failed';
+      setErrorMsg(msg);
+      notify.error('Workspace export failed', msg, { nativeWhenHidden: true });
     } finally {
       setExporting(false);
     }
@@ -277,6 +283,23 @@ export const WorkspaceExportModal: React.FC = () => {
                 >
                   Current Page ({activeWorkspacePageIndex + 1})
                 </button>
+              </div>
+            </div>
+
+            <div className="field-row">
+              <label className="field-label">Image Resolution (DPI)</label>
+              <div style={{ display: 'flex', gap: 6 }}>
+                {[150, 300, 600].map((val) => (
+                  <button
+                    key={val}
+                    type="button"
+                    className={`btn btn-sm ${dpi === val ? 'btn-active' : ''}`}
+                    style={{ flex: 1 }}
+                    onClick={() => setDpi(val)}
+                  >
+                    {val} DPI
+                  </button>
+                ))}
               </div>
             </div>
 

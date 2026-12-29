@@ -19,8 +19,11 @@ function findWorkspaceRoot(startDir: string): string {
   return process.cwd();
 }
 
-export const ROOT_DIR = findWorkspaceRoot(__dirname);
+export const ROOT_DIR = process.env.UMCO_ROOT_DIR
+  ? path.resolve(process.env.UMCO_ROOT_DIR)
+  : findWorkspaceRoot(__dirname);
 
+export const HOST = process.env.HOST || '';
 export const PORT = Number(process.env.PORT || 4000);
 export const CLIENT_PORT = Number(process.env.CLIENT_PORT || 5173);
 export const PUBLIC_CLIENT_URL =
@@ -38,7 +41,9 @@ export const ASSETS_DEMO_DIR = path.join(STORAGE_DIR, 'assets', 'demo');
 export const ASSETS_UPLOADS_DIR = path.join(STORAGE_DIR, 'assets', 'uploads');
 export const FONTS_DIR = path.join(STORAGE_DIR, 'fonts');
 export const EXPORTS_DIR = path.join(STORAGE_DIR, 'exports');
-export const CLIENT_DIST_DIR = path.join(ROOT_DIR, 'client', 'dist');
+export const CLIENT_DIST_DIR = process.env.CLIENT_DIST_DIR
+  ? path.resolve(process.env.CLIENT_DIST_DIR)
+  : path.join(ROOT_DIR, 'client', 'dist');
 export const CHROMIUM_EXECUTABLE_PATH = process.env.CHROMIUM_EXECUTABLE_PATH || '';
 
 export function ensureStorageDirectories(): void {

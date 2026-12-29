@@ -32,7 +32,22 @@ Professional Multi-Page Pharmaceutical Catalog Designer & Print-Ready PDF Publis
 
 - Node.js `>= 22.13` (tested on Node `v24.14.1` with built-in `node:sqlite`)
 - Python 3 with `pymupdf` (for official PDF alternatives table extraction)
-- Google Chrome or Chromium (Playwright uses managed Chromium or falls back to system Chrome / Edge)
+- **Google Chrome or Chromium** (Playwright uses managed Chromium or falls back to system Chrome / Edge)
+
+## Windows Desktop Installer & Clean Release (`v1.2.0`)
+
+Build both a Windows Installer (`dist-desktop/release/UMCO-Catalog-Studio-Setup-1.2.0.exe`) and a standalone Portable executable (`dist-desktop/release/UMCO-Catalog-Studio-1.2.0-Portable.exe`) containing the compiled studio app, bundled Node.js runtime, built-in fonts & templates, and a **clean empty starter database** (zero demo products on fresh install):
+
+```bash
+npm run desktop:icon
+npm run desktop:dist
+```
+
+- **Clean First Install:** Launching a fresh installation creates a blank project ready to add products from scratch or import existing `.docx`/`.pdf`/`.zip` catalogs.
+- **Safe Upgrades:** Existing user data, projects, products, uploaded assets, and fonts in `%APPDATA%\UMCO Catalog Studio\storage` are **never overwritten** when upgrading or uninstalling (`deleteAppDataOnUninstall: false`).
+- **Backup & Diagnostics:** Use `File → Backup Database...`, `File → Open User Data Folder`, or `File → Open Logs Folder`.
+- **Printing:** Press `Ctrl+P` anywhere in the Studio to open **Smart Print Studio** (supports A4, A3, Letter, Legal, Custom sizes, 150/300/600 DPI, vector PDF, PNG, JPG, margin overrides, and live preview). System Google Chrome or Microsoft Edge is automatically detected.
+- *(Optional for local populated build only)* Run `npm run desktop:dist:local` to stage the local workspace `storage/umco-studio.db` snapshot.
 
 ## Installation & Setup
 

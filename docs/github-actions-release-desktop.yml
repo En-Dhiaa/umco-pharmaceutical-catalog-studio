@@ -1,0 +1,58 @@
+name: Build & Publish Windows Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: TypeScript typecheck
+        run: npm run typecheck
+
+      - name: Run unit and backend tests
+        run: npx vitest run tests/layout.test.ts tests/backend.test.ts
+
+      - name: Generate Windows desktop icons
+        run: npm run desktop:icon
+
+      - name: Build application & package Windows Installer + Portable
+        run: npm run desktop:dist
+
+      - name: Verify release artifacts
+        shell: pwsh
+        run: |
+          Get-ChildItem "dist-desktop/release/*.exe" | Select-Object Name, Length
+          if ((Get-ChildItem "dist-desktop/release/*Setup*.exe").Count -lt 1) { exit 1 }
+          if ((Get-ChildItem "dist-desktop/release/*Portable*.exe").Count -lt 1) { exit 1 }
+
+      - name: Upload Release Assets to GitHub Release
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          body_path: CHANGELOG.md
+          files: |
+            dist-desktop/release/*Setup*.exe
+            dist-desktop/release/*Portable*.exe
+            dist-desktop/release/*.blockmap
+            dist-desktop/release/latest.yml

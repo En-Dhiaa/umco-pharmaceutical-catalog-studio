@@ -1,5 +1,8 @@
 import type {
   CatalogProject,
+  CustomFieldDefinition,
+  ExportOrientation,
+  ExportPaperSize,
   FullDesignSettings,
   PageDesignSettings,
   Product,
@@ -14,7 +17,115 @@ export const A4_WIDTH_MM = 210;
 export const A4_HEIGHT_MM = 297;
 export const A3_WIDTH_MM = 297;
 export const A3_HEIGHT_MM = 420;
+export const LETTER_WIDTH_MM = 215.9;
+export const LETTER_HEIGHT_MM = 279.4;
+export const LEGAL_WIDTH_MM = 215.9;
+export const LEGAL_HEIGHT_MM = 355.6;
 export const MM_TO_PX = 96 / 25.4;
+
+export function getExportPaperDimensionsMm(
+  paperSize: ExportPaperSize = 'A4',
+  orientation: ExportOrientation = 'portrait',
+  customWidthMm?: number,
+  customHeightMm?: number
+): { widthMm: number; heightMm: number } {
+  let baseW = A4_WIDTH_MM;
+  let baseH = A4_HEIGHT_MM;
+  if (paperSize === 'A3') {
+    baseW = A3_WIDTH_MM;
+    baseH = A3_HEIGHT_MM;
+  } else if (paperSize === 'Letter') {
+    baseW = LETTER_WIDTH_MM;
+    baseH = LETTER_HEIGHT_MM;
+  } else if (paperSize === 'Legal') {
+    baseW = LEGAL_WIDTH_MM;
+    baseH = LEGAL_HEIGHT_MM;
+  } else if (paperSize === 'custom') {
+    baseW = Math.max(80, Math.min(1200, customWidthMm || A4_WIDTH_MM));
+    baseH = Math.max(80, Math.min(1200, customHeightMm || A4_HEIGHT_MM));
+  }
+
+  if (orientation === 'landscape') {
+    return {
+      widthMm: Math.max(baseW, baseH),
+      heightMm: Math.min(baseW, baseH),
+    };
+  }
+  return {
+    widthMm: Math.min(baseW, baseH),
+    heightMm: Math.max(baseW, baseH),
+  };
+}
+
+export const STARTER_CUSTOM_FIELD_PRESETS: Array<
+  Omit<CustomFieldDefinition, 'id' | 'order'>
+> = [
+  {
+    key: 'price',
+    label: 'Price',
+    labelAr: 'السعر',
+    type: 'currency',
+    currencySymbol: '$',
+    required: false,
+    visible: true,
+    showInCatalogPrint: true,
+  },
+  {
+    key: 'wholesale_price',
+    label: 'Wholesale Price',
+    labelAr: 'سعر الجملة',
+    type: 'currency',
+    currencySymbol: '$',
+    required: false,
+    visible: true,
+    showInCatalogPrint: false,
+  },
+  {
+    key: 'manufacturer',
+    label: 'Manufacturer',
+    labelAr: 'الشركة المصنعة',
+    type: 'text',
+    required: false,
+    visible: true,
+    showInCatalogPrint: false,
+  },
+  {
+    key: 'country_origin',
+    label: 'Country of Origin',
+    labelAr: 'بلد المنشأ',
+    type: 'text',
+    required: false,
+    visible: true,
+    showInCatalogPrint: false,
+  },
+  {
+    key: 'sku',
+    label: 'SKU',
+    labelAr: 'رقم الصنف',
+    type: 'text',
+    required: false,
+    visible: true,
+    showInCatalogPrint: false,
+  },
+  {
+    key: 'pack_size',
+    label: 'Pack Size',
+    labelAr: 'حجم العبوة',
+    type: 'text',
+    required: false,
+    visible: true,
+    showInCatalogPrint: true,
+  },
+  {
+    key: 'notes',
+    label: 'Notes',
+    labelAr: 'ملاحظات',
+    type: 'textarea',
+    required: false,
+    visible: true,
+    showInCatalogPrint: false,
+  },
+];
 
 export function getWorkspaceDimensionsMm(
   pageSize: WorkspacePageSize,
@@ -712,8 +823,8 @@ export function createEmptyProject(id: string, name: string): CatalogProject {
   return {
     id,
     name,
-    description: 'Custom pharmaceutical catalog',
-    version: '1.0.0',
+    description: 'Clean pharmaceutical catalog project',
+    version: '1.2.0',
     isDemo: false,
     design: createDefaultPageDesign(),
     products: [],
@@ -726,6 +837,7 @@ export function createEmptyProject(id: string, name: string): CatalogProject {
         designOverride: null,
       },
     ],
+    customFieldDefinitions: [],
     createdAt: now,
     updatedAt: now,
   };

@@ -10,6 +10,7 @@ import {
   X,
 } from 'lucide-react';
 import { useCatalogStore } from '../../store/catalogStore';
+import { notify } from '../../utils/notify';
 
 interface ProjectManagerModalProps {
   open: boolean;
@@ -34,6 +35,7 @@ export const ProjectManagerModal: React.FC<ProjectManagerModalProps> = ({
   const [newName, setNewName] = useState('');
   const [newMode, setNewMode] = useState<'empty' | 'demo'>('empty');
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
   const importInputRef = useRef<HTMLInputElement | null>(null);
 
   if (!open) return null;
@@ -41,9 +43,21 @@ export const ProjectManagerModal: React.FC<ProjectManagerModalProps> = ({
   const handleCreate = async () => {
     const trimmed = newName.trim();
     if (!trimmed) return;
-    await createProject(trimmed, newMode);
-    setNewName('');
-    onClose();
+    setStatusMessage(null);
+    setBusy(true);
+    try {
+      await createProject(trimmed, newMode);
+      setNewName('');
+      notify.success('Catalog created', `Opened "${trimmed}".`);
+      onClose();
+    } catch (err) {
+      const msg =
+        err instanceof Error ? err.message : 'Failed to create catalog project';
+      setStatusMessage(msg);
+      notify.error('Failed to create catalog', msg);
+    } finally {
+      setBusy(false);
+    }
   };
 
   const handleImport = async (file: File | undefined) => {
@@ -97,10 +111,10 @@ export const ProjectManagerModal: React.FC<ProjectManagerModalProps> = ({
               </select>
               <button
                 className="btn btn-primary"
-                disabled={!newName.trim()}
+                disabled={!newName.trim() || busy}
                 onClick={() => void handleCreate()}
               >
-                <FilePlus2 size={14} /> Create
+                <FilePlus2 size={14} /> {busy ? 'Creating...' : 'Create'}
               </button>
             </div>
           </div>
@@ -186,8 +200,16 @@ export const ProjectManagerModal: React.FC<ProjectManagerModalProps> = ({
                         <button
                           className="btn btn-primary btn-sm"
                           onClick={async () => {
-                            await loadProject(p.id);
-                            onClose();
+                            try {
+                              await loadProject(p.id);
+                              notify.info('Catalog opened', `Loaded "${p.name}".`);
+                              onClose();
+                            } catch (err) {
+                              const msg =
+                                err instanceof Error ? err.message : 'Failed to open project';
+                              setStatusMessage(msg);
+                              notify.error('Failed to open catalog', msg);
+                            }
                           }}
                         >
                           <FolderOpen size={12} /> Open
@@ -196,10 +218,18 @@ export const ProjectManagerModal: React.FC<ProjectManagerModalProps> = ({
                       <button
                         className="btn btn-sm"
                         title="Rename Project"
-                        onClick={() => {
+                        onClick={async () => {
                           const next = prompt('Rename project:', p.name);
                           if (next?.trim()) {
-                            void renameProject(p.id, next.trim());
+                            try {
+                              await renameProject(p.id, next.trim());
+                              notify.success('Project renamed', next.trim());
+                            } catch (err) {
+                              const msg =
+                                err instanceof Error ? err.message : 'Rename failed';
+                              setStatusMessage(msg);
+                              notify.error('Rename failed', msg);
+                            }
                           }
                         }}
                       >
@@ -208,7 +238,17 @@ export const ProjectManagerModal: React.FC<ProjectManagerModalProps> = ({
                       <button
                         className="btn btn-sm"
                         title="Duplicate Project"
-                        onClick={() => void duplicateProject(p.id)}
+                        onClick={async () => {
+                          try {
+                            const dup = await duplicateProject(p.id);
+                            notify.success('Project duplicated', `Created "${dup.name}".`);
+                          } catch (err) {
+                            const msg =
+                              err instanceof Error ? err.message : 'Duplicate failed';
+                            setStatusMessage(msg);
+                            notify.error('Duplicate failed', msg);
+                          }
+                        }}
                       >
                         <Copy size={12} />
                       </button>
@@ -224,13 +264,21 @@ export const ProjectManagerModal: React.FC<ProjectManagerModalProps> = ({
                         className="btn btn-sm"
                         style={{ color: '#dc2626' }}
                         title="Delete Project"
-                        onClick={() => {
+                        onClick={async () => {
                           if (
                             confirm(
                               `Permanently delete project "${p.name}"? This cannot be undone.`
                             )
                           ) {
-                            void deleteProject(p.id);
+                            try {
+                              await deleteProject(p.id);
+                              notify.info('Project deleted', `Removed "${p.name}".`);
+                            } catch (err) {
+                              const msg =
+                                err instanceof Error ? err.message : 'Delete failed';
+                              setStatusMessage(msg);
+                              notify.error('Delete failed', msg);
+                            }
                           }
                         }}
                       >

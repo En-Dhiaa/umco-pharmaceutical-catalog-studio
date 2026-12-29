@@ -475,9 +475,11 @@ describe('Playwright Print Engine & Studio UI End-to-End Verification', () => {
       });
       await page.waitForSelector('[data-testid="filter-sort-toolbar"]');
 
-      // 1. Form filter: Creams shows 3 (MELA, GENTACIN, Neproct), excludes ADAPALEN Gel
+      // 1. Form filter inside clean Filter popover: Creams shows 3 (MELA, GENTACIN, Neproct), excludes ADAPALEN Gel
+      await page.click('[data-testid="filter-popover-btn"]');
       await page.click('[data-testid="form-filter-cream"]');
       await page.click('[data-testid="view-mode-filtered"]');
+      await page.click('[data-testid="filter-popover-btn"]');
       await page.waitForSelector('main.canvas-stage .catalog-prod-name');
       const creamNames = await page
         .locator('main.canvas-stage .catalog-prod-name')
@@ -489,7 +491,9 @@ describe('Playwright Print Engine & Studio UI End-to-End Verification', () => {
       ]);
 
       // 2. Arabic search finds ADAPALEN
+      await page.click('[data-testid="filter-popover-btn"]');
       await page.click('[data-testid="form-filter-all"]');
+      await page.click('[data-testid="filter-popover-btn"]');
       await page.fill('[data-testid="product-search-input"]', 'حب الشباب');
       await page.waitForTimeout(150);
       const searchNames = await page
@@ -498,18 +502,66 @@ describe('Playwright Print Engine & Studio UI End-to-End Verification', () => {
       expect(searchNames.map((s) => s.trim().toUpperCase())).toEqual(['ADAPALEN']);
 
       // 3. Complete Book toggle confirms all 4 products remain intact
+      await page.click('[data-testid="filter-popover-btn"]');
       await page.click('[data-testid="view-mode-book"]');
+      await page.click('[data-testid="reset-filters-btn"]');
+      await page.click('[data-testid="filter-popover-btn"]');
       await page.waitForTimeout(150);
       const bookNames = await page
         .locator('main.canvas-stage .catalog-prod-name')
         .allInnerTexts();
       expect(bookNames).toHaveLength(4);
 
-      // 4. Reset filters & check Auto Organize confirmation dialog opens with Cancel + Confirm
-      await page.click('[data-testid="reset-filters-btn"]');
+      // 4. Verify left-aligned LTR menu bar (File | Edit | View | Help), Auto Organize preview, and Ctrl+P Smart Print Studio!
+      const menuBoxes = await page.evaluate(() => {
+        const ids = ['menu-file', 'menu-edit', 'menu-view', 'menu-help'];
+        return ids.map((id) => {
+          const el = document.querySelector(`[data-testid="${id}"]`) as HTMLElement;
+          const r = el.getBoundingClientRect();
+          return { id, left: r.left };
+        });
+      });
+      expect(menuBoxes[0].left).toBeLessThan(menuBoxes[1].left);
+      expect(menuBoxes[1].left).toBeLessThan(menuBoxes[2].left);
+      expect(menuBoxes[2].left).toBeLessThan(menuBoxes[3].left);
+      expect(menuBoxes[0].left).toBeLessThan(100);
+
       await page.click('[data-testid="auto-organize-btn"]');
       await page.waitForSelector('[data-testid="confirm-auto-organize-btn"]');
       await page.click('button:has-text("Cancel")');
+
+      // Ctrl+P opens Smart Print Studio modal (NOT browser native print)
+      await page.keyboard.press('Control+p');
+      await page.waitForSelector('[data-testid="smart-print-modal"]');
+      await page.selectOption('[data-testid="print-paper-size-select"]', 'Letter');
+      await page.click('[data-testid="print-dpi-150"]');
+      const summaryText = await page
+        .locator('[data-testid="print-estimate-summary"]')
+        .innerText();
+      expect(summaryText).toContain('Letter');
+      expect(summaryText).toContain('150 DPI');
+      await page.keyboard.press('Escape');
+
+      // Export 150 DPI PNG via upgraded export engine
+      const png150 = await runPlaywrightExport(
+        demo,
+        {
+          projectId: demo.id,
+          format: 'png',
+          scope: 'current',
+          currentPageIndex: 0,
+          paperSize: 'A4',
+          orientation: 'portrait',
+          dpi: 150,
+          fileName: 'umco-150dpi-verify',
+        },
+        port
+      );
+      expect(png150.mimeType).toBe('image/png');
+      const png150W = png150.buffer.readUInt32BE(16);
+      // A4 @ 150 DPI ~ 1240px wide
+      expect(png150W).toBeGreaterThanOrEqual(1220);
+      expect(png150W).toBeLessThanOrEqual(1260);
 
       // 5. Filtered PDF Export renders cleanly via runPlaywrightExport
       const filteredSnap = {
@@ -1037,10 +1089,28 @@ describe('Playwright Print Engine & Studio UI End-to-End Verification', () => {
       ).toBe(2);
       await page.click('[data-testid="layout-preset-top"]');
 
-      // Custom Card Override isolates typography/color to 1 card only without altering sibling cards
+      // Toggle Element Visibility directly in Element Positions (Reorder Details)
+      expect(await page.locator('main.canvas-stage .workspace-card-desc-ar').count()).toBe(2);
+      await page.click('[data-testid="ws-el-toggle-arabicDescription"]');
+      expect(await page.locator('main.canvas-stage .workspace-card-desc-ar').count()).toBe(0);
+      await page.click('[data-testid="ws-el-toggle-arabicDescription"]');
+      expect(await page.locator('main.canvas-stage .workspace-card-desc-ar').count()).toBe(2);
+
+      // Save reusable preset first so subsequent unsaved edit stays within 1200ms autosave window
+      await page.click('[data-testid="ws-accordion-advanced"]');
+      await page.fill('[data-testid="ws-preset-name-input"]', 'E2E Emerald Preset');
+      await page.click('[data-testid="ws-save-preset-btn"]');
+      await page.waitForTimeout(300);
+
+      // Custom Card Override isolates typography/color + element visibility to 1 card only without altering sibling cards
       await page.locator('main.canvas-stage .workspace-product-card').first().click();
       await page.waitForSelector('[data-testid="card-custom-override-toggle"]');
       await page.click('[data-testid="card-custom-override-toggle"]');
+      await page.click('[data-testid="ws-accordion-layout"]');
+      await page.click('[data-testid="ws-el-toggle-arabicDescription"]');
+      expect(await page.locator('main.canvas-stage .workspace-card-desc-ar').count()).toBe(1);
+      await page.click('[data-testid="ws-el-toggle-arabicDescription"]');
+      expect(await page.locator('main.canvas-stage .workspace-card-desc-ar').count()).toBe(2);
       await page.click('[data-testid="ws-accordion-typography"]');
       await page.fill('[data-testid="ws-color-titleColor"]', '#047857');
       await page.waitForTimeout(120);
@@ -1049,12 +1119,6 @@ describe('Playwright Print Engine & Studio UI End-to-End Verification', () => {
         .evaluateAll((els) => els.map((e) => getComputedStyle(e).color));
       expect(cardColors[0]).toBe('rgb(4, 120, 87)');
       expect(cardColors[1]).not.toBe('rgb(4, 120, 87)');
-
-      // Save reusable preset
-      await page.click('[data-testid="ws-accordion-advanced"]');
-      await page.fill('[data-testid="ws-preset-name-input"]', 'E2E Emerald Preset');
-      await page.click('[data-testid="ws-save-preset-btn"]');
-      await page.waitForTimeout(300);
 
       // Click Catalog Book button with unsaved edits -> warning modal -> Save & Continue -> returns to Traditional Book!
       await page.click('[data-testid="back-to-catalog-book-btn"]');

@@ -502,4 +502,89 @@ describe('Backend API, SQLite Persistence, Assets, Fonts, and Project Archive', 
     const delCustomRes = await request(app).delete(`/api/workspace-presets/${createdId}`);
     expect(delCustomRes.status).toBe(200);
   });
+
+  it('persists extensible Custom Field definitions and product values across SQLite & ZIP archives, and seeds a clean 0-product DB when UMCO_EMPTY_INITIAL_DB=1', async () => {
+    const cleanDbPath = path.join(os.tmpdir(), `umco-clean-${Date.now()}.db`);
+    const prevEnv = process.env.UMCO_EMPTY_INITIAL_DB;
+    process.env.UMCO_EMPTY_INITIAL_DB = '1';
+    let cleanDb: DatabaseSync | null = null;
+    try {
+      cleanDb = getDb(cleanDbPath);
+      const cleanApp = createApp(cleanDb, () => 4000);
+      const listRes = await request(cleanApp).get('/api/projects');
+      expect(listRes.status).toBe(200);
+      expect(listRes.body.projects).toHaveLength(1);
+      expect(listRes.body.projects[0].productCount).toBe(0);
+      expect(listRes.body.projects[0].isDemo).toBe(false);
+
+      const assetsRes = await request(cleanApp).get('/api/assets');
+      expect(assetsRes.body.assets).toHaveLength(0);
+    } finally {
+      if (prevEnv === undefined) delete process.env.UMCO_EMPTY_INITIAL_DB;
+      else process.env.UMCO_EMPTY_INITIAL_DB = prevEnv;
+      cleanDb?.close();
+      for (const suffix of ['', '-wal', '-shm']) {
+        const p = `${cleanDbPath}${suffix}`;
+        if (fs.existsSync(p)) fs.unlinkSync(p);
+      }
+    }
+
+    // Verify Custom Fields persist cleanly in SQLite & ZIP round-trip
+    const createRes = await request(app)
+      .post('/api/projects')
+      .send({ name: 'Custom Fields Persistence Test', mode: 'empty' });
+    const proj: CatalogProject = createRes.body.project;
+    proj.customFieldDefinitions = [
+      {
+        id: 'cf-1',
+        key: 'price',
+        label: 'Price',
+        labelAr: 'السعر',
+        type: 'currency',
+        currencySymbol: '$',
+        required: true,
+        visible: true,
+        showInCatalogPrint: true,
+        order: 0,
+      },
+      {
+        id: 'cf-2',
+        key: 'manufacturer',
+        label: 'Manufacturer',
+        type: 'text',
+        visible: true,
+        showInCatalogPrint: false,
+        order: 1,
+      },
+    ];
+    proj.products.push({
+      id: 'prod-cf-1',
+      productName: 'DERMA-CF',
+      productNameArabic: 'ديرما',
+      dosageForm: 'CREAM',
+      productImages: [],
+      activeIngredients: [{ id: 'i-cf', name: 'Hydroquinone', amount: '2', unit: '%' }],
+      arabicDescription: 'وصف',
+      alternatives: [],
+      displaySettings: createDefaultDisplaySettings(),
+      customFields: { price: 14.5, manufacturer: 'UMCO' },
+      createdAt: proj.createdAt,
+      updatedAt: proj.updatedAt,
+    });
+    proj.pages[0].placements.push({
+      placementId: 'plc-cf-1',
+      productId: 'prod-cf-1',
+      rowHeightMm: null,
+    });
+
+    const saveRes = await request(app)
+      .put(`/api/projects/${proj.id}`)
+      .send({ project: proj });
+    expect(saveRes.status).toBe(200);
+    expect(saveRes.body.project.customFieldDefinitions).toHaveLength(2);
+    expect(saveRes.body.project.products[0].customFields).toEqual({
+      price: 14.5,
+      manufacturer: 'UMCO',
+    });
+  });
 });

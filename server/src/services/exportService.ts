@@ -15,7 +15,10 @@ import type {
   ProductOverviewWorkspace,
   WorkspaceExportRequest,
 } from '../../../shared/types.js';
-import { getWorkspaceDimensionsMm } from '../../../shared/defaults.js';
+import {
+  getExportPaperDimensionsMm,
+  getWorkspaceDimensionsMm,
+} from '../../../shared/defaults.js';
 
 interface SnapshotEntry {
   project: CatalogProject;
@@ -229,12 +232,49 @@ export async function runPlaywrightExport(
     throw new Error('No pages matched the selected export scope or page range.');
   }
 
-  const snapshotToken = putExportSnapshot(normalizedProject);
+  // Apply optional print margin/background overrides onto snapshot design safely without mutating stored project
+  const effectiveProjectSnapshot: CatalogProject =
+    request.marginOverrideMm || request.backgroundColorOverride
+      ? {
+          ...normalizedProject,
+          design: {
+            ...normalizedProject.design,
+            ...(request.marginOverrideMm
+              ? {
+                  marginTopMm: request.marginOverrideMm.top,
+                  marginRightMm: request.marginOverrideMm.right,
+                  marginBottomMm: request.marginOverrideMm.bottom,
+                  marginLeftMm: request.marginOverrideMm.left,
+                }
+              : {}),
+            ...(request.backgroundColorOverride
+              ? {
+                  background: {
+                    ...normalizedProject.design.background,
+                    mode: 'solid' as const,
+                    color: request.backgroundColorOverride,
+                  },
+                }
+              : {}),
+          },
+        }
+      : normalizedProject;
+
+  const snapshotToken = putExportSnapshot(effectiveProjectSnapshot);
   const baseUrl = await resolveFrontendBaseUrl(serverPort);
   const oneBasedPages = pageIndices.map((i) => i + 1).join(',');
   const transparentBg = Boolean(
     request.transparentBackground &&
       (request.format === 'png' || request.format === 'images-zip')
+  );
+
+  const paperSize = request.paperSize || 'A4';
+  const orientation = request.orientation || 'portrait';
+  const paperDims = getExportPaperDimensionsMm(
+    paperSize,
+    orientation,
+    request.customWidthMm,
+    request.customHeightMm
   );
 
   const targetUrl = `${baseUrl}/print/${encodeURIComponent(project.id)}?snapshot=${encodeURIComponent(snapshotToken)}&pages=${encodeURIComponent(oneBasedPages)}&transparent=${transparentBg ? '1' : '0'}`;
@@ -244,15 +284,18 @@ export async function runPlaywrightExport(
       .replace(/[^a-zA-Z0-9\u0600-\u06FF_-]+/g, '_')
       .replace(/^_+|_+$/g, '') || 'umco-catalog';
 
-  // Exact 300 DPI for A4 (210mm x 297mm = 793.7px x 1122.52px @ 96dpi)
-  // 300 / 96 = 3.125 -> 2480 x 3508 px
+  const dpi = Math.max(72, Math.min(1200, request.dpi ?? 300));
+  const scaleFactor = dpi / 96;
   const isImageExport = request.format !== 'pdf';
   const browser = await launchBrowser();
 
   try {
     const context = await browser.newContext({
-      viewport: { width: 900, height: 1200 },
-      deviceScaleFactor: isImageExport ? 3.125 : 1,
+      viewport: {
+        width: Math.max(900, Math.ceil((paperDims.widthMm * 96) / 25.4) + 40),
+        height: Math.max(1200, Math.ceil((paperDims.heightMm * 96) / 25.4) + 40),
+      },
+      deviceScaleFactor: isImageExport ? scaleFactor : 1,
     });
     const page = await context.newPage();
 
@@ -278,9 +321,10 @@ export async function runPlaywrightExport(
     if (request.format === 'pdf') {
       await page.emulateMedia({ media: 'print' });
       const pdfBuffer = await page.pdf({
-        format: 'A4',
+        width: `${paperDims.widthMm}mm`,
+        height: `${paperDims.heightMm}mm`,
         printBackground: true,
-        preferCSSPageSize: true,
+        preferCSSPageSize: paperSize === 'A4' && orientation === 'portrait',
         margin: { top: '0mm', right: '0mm', bottom: '0mm', left: '0mm' },
       });
       return {
@@ -384,6 +428,7 @@ export async function runWorkspacePlaywrightExport(
   const cssWidthPx = Math.ceil((widthMm * 96) / 25.4);
   const cssHeightPx = Math.ceil((heightMm * 96) / 25.4);
 
+  const wsDpi = Math.max(72, Math.min(1200, request.dpi ?? 300));
   const isImageExport = request.format !== 'pdf';
   const browser = await launchBrowser();
 
@@ -393,7 +438,7 @@ export async function runWorkspacePlaywrightExport(
         width: Math.max(960, cssWidthPx + 80),
         height: Math.max(1200, cssHeightPx + 80),
       },
-      deviceScaleFactor: isImageExport ? 3.125 : 1,
+      deviceScaleFactor: isImageExport ? wsDpi / 96 : 1,
     });
     const page = await context.newPage();
 

@@ -1229,6 +1229,38 @@ export const PharmaceuticalCatalogPage: React.FC<
                             fitScale.det
                           )
                         )}
+                        {(() => {
+                          const printFields = (project.customFieldDefinitions || [])
+                            .filter((f) => f.visible && f.showInCatalogPrint)
+                            .sort((a, b) => a.order - b.order)
+                            .map((f) => {
+                              const raw = product.customFields?.[f.key];
+                              if (raw === undefined || raw === '' || raw === false) {
+                                return null;
+                              }
+                              const display =
+                                f.type === 'boolean'
+                                  ? 'Yes'
+                                  : f.type === 'currency'
+                                    ? `${f.currencySymbol || '$'}${raw}`
+                                    : String(raw);
+                              return { id: f.id, label: f.label, display };
+                            })
+                            .filter((x): x is { id: string; label: string; display: string } => x !== null);
+                          if (printFields.length === 0) return null;
+                          return (
+                            <div
+                              className="catalog-custom-fields-strip"
+                              style={{ fontSize: `${Math.max(6.5, 7.5 * fitScale.det)}pt` }}
+                            >
+                              {printFields.map((pf) => (
+                                <span key={pf.id} className="catalog-custom-field-pill">
+                                  <strong>{pf.label}:</strong> {pf.display}
+                                </span>
+                              ))}
+                            </div>
+                          );
+                        })()}
                       </div>
 
                       {/* Alternative Cell (Column 3) */}

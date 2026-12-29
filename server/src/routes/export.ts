@@ -19,6 +19,7 @@ const workspaceExportRequestSchema = z.object({
   format: z.enum(['pdf', 'png', 'jpg', 'images-zip']),
   scope: z.enum(['all', 'current']),
   currentPageIndex: z.number().int().min(0).optional(),
+  dpi: z.number().min(72).max(1200).optional(),
   jpgQuality: z.number().min(50).max(100).optional(),
   transparentBackground: z.boolean().optional(),
   fileName: z.string().optional(),
@@ -34,8 +35,24 @@ const exportRequestSchema = z.object({
   selectedPageIds: z.array(z.string()).optional(),
   filteredProductIds: z.array(z.string()).optional(),
   pageRange: z.string().optional(),
+  paperSize: z.enum(['A4', 'A3', 'Letter', 'Legal', 'custom']).optional(),
+  orientation: z.enum(['portrait', 'landscape']).optional(),
+  customWidthMm: z.number().min(80).max(1200).optional(),
+  customHeightMm: z.number().min(80).max(1200).optional(),
+  dpi: z.number().min(72).max(1200).optional(),
   jpgQuality: z.number().min(50).max(100).optional(),
   transparentBackground: z.boolean().optional(),
+  marginOverrideMm: z
+    .object({
+      top: z.number().min(0).max(50),
+      right: z.number().min(0).max(50),
+      bottom: z.number().min(0).max(50),
+      left: z.number().min(0).max(50),
+    })
+    .optional(),
+  backgroundColorOverride: z.string().optional(),
+  embedFonts: z.boolean().optional(),
+  preserveVectorText: z.boolean().optional(),
   fileName: z.string().optional(),
   liveProjectSnapshot: catalogProjectSchema.optional(),
 });

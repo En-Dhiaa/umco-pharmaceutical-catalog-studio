@@ -540,6 +540,23 @@
   pointer-events: none;
 }
 
+.catalog-custom-fields-strip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 1.2mm;
+  margin-top: 1mm;
+  justify-content: center;
+}
+
+.catalog-custom-field-pill {
+  background: #f8fafc;
+  border: 0.6px solid #cbd5e1;
+  border-radius: 1mm;
+  padding: 0.3mm 1.4mm;
+  color: #1e293b;
+  line-height: 1.2;
+}
+
 @media print {
   @page {
     size: A4 portrait;

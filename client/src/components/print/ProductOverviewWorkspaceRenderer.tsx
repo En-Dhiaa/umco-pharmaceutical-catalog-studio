@@ -282,7 +282,10 @@ export const ProductOverviewWorkspaceRenderer: React.FC<
       ? `${cardImgWidthMm}mm`
       : `${Math.max(22, 100 - cardDetailsPct)}%`;
 
+    const cardHiddenElements = new Set(ov?.hiddenElements || []);
+
     const renderElement = (elKey: WorkspaceCardElementKey) => {
+      if (cardHiddenElements.has(elKey)) return null;
       switch (elKey) {
         case 'productName':
           if (!d.showProductName) return null;
@@ -667,6 +670,56 @@ export const ProductOverviewWorkspaceRenderer: React.FC<
           }}
         >
           {cardElementOrder.map((elKey) => renderElement(elKey))}
+          {(() => {
+            const printFields = (project.customFieldDefinitions || [])
+              .filter((f) => f.visible && f.showInCatalogPrint)
+              .sort((a, b) => a.order - b.order)
+              .map((f) => {
+                const raw = prod.customFields?.[f.key];
+                if (raw === undefined || raw === '' || raw === false) return null;
+                const display =
+                  f.type === 'boolean'
+                    ? 'Yes'
+                    : f.type === 'currency'
+                      ? `${f.currencySymbol || '$'}${raw}`
+                      : String(raw);
+                return { id: f.id, label: f.label, display };
+              })
+              .filter((x): x is { id: string; label: string; display: string } => x !== null);
+            if (printFields.length === 0) return null;
+            return (
+              <div
+                style={{
+                  display: 'flex',
+                  flexWrap: 'wrap',
+                  gap: '1mm',
+                  marginTop: '0.6mm',
+                  justifyContent:
+                    cardAlign === 'left'
+                      ? 'flex-start'
+                      : cardAlign === 'right'
+                        ? 'flex-end'
+                        : 'center',
+                  fontSize: `${Math.max(5.5, ingPt * 0.9)}pt`,
+                  color: '#334155',
+                }}
+              >
+                {printFields.map((pf) => (
+                  <span
+                    key={pf.id}
+                    style={{
+                      background: '#f8fafc',
+                      border: '0.5px solid #cbd5e1',
+                      borderRadius: '1mm',
+                      padding: '0.2mm 1.2mm',
+                    }}
+                  >
+                    <strong>{pf.label}:</strong> {pf.display}
+                  </span>
+                ))}
+              </div>
+            );
+          })()}
         </div>
       </article>
     );

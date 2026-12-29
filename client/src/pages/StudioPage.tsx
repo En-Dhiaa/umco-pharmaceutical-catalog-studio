@@ -10,11 +10,14 @@ import {
 } from 'lucide-react';
 import { useCatalogStore } from '../store/catalogStore';
 import { TopToolbar } from '../components/studio/TopToolbar';
+import { AppMenuBar } from '../components/studio/AppMenuBar';
 import { FilterSortToolbar } from '../components/studio/FilterSortToolbar';
 import { LeftSidebar } from '../components/studio/LeftSidebar';
 import { PropertiesPanel } from '../components/studio/PropertiesPanel';
 import { DesignSettingsModal } from '../components/studio/DesignSettingsModal';
 import { ExportModal } from '../components/studio/ExportModal';
+import { CustomFieldsModal } from '../components/studio/CustomFieldsModal';
+import { ShortcutsModal } from '../components/studio/ShortcutsModal';
 import { ProjectManagerModal } from '../components/studio/ProjectManagerModal';
 import { BulkImportModal } from '../components/studio/BulkImportModal';
 import { PdfAlternativesModal } from '../components/studio/PdfAlternativesModal';
@@ -22,6 +25,8 @@ import { ResearchReportModal } from '../components/studio/ResearchReportModal';
 import { WorkspaceModal } from '../components/studio/WorkspaceModal';
 import { WorkspaceExportModal } from '../components/studio/WorkspaceExportModal';
 import { WorkspaceActionModals } from '../components/studio/WorkspaceActionModals';
+import { ToastHost } from '../components/common/ToastHost';
+import { notify } from '../utils/notify';
 import { PharmaceuticalCatalogPage } from '../components/print/PharmaceuticalCatalogPage';
 import {
   ProductOverviewWorkspaceRenderer,
@@ -56,6 +61,7 @@ export const StudioPage: React.FC = () => {
     setZoom,
     setActivePageIndex,
     saveNow,
+    saveProjectAs,
     undo,
     redo,
     duplicateProduct,
@@ -70,11 +76,16 @@ export const StudioPage: React.FC = () => {
     setShowDesignSettingsModal,
     setShowPdfImportModal,
     showPdfImportModal,
+    setShowCustomFieldsModal,
+    setShowShortcutsModal,
+    setShowWorkspaceExportModal,
     setLeftTab,
     searchProductQuery,
     filterFormCategory,
     filterTherapeuticCategory,
     filterSubcategory,
+    filterCustomFieldKey,
+    filterCustomFieldValue,
     filterSortBy,
     viewMode,
     setViewMode,
@@ -102,6 +113,7 @@ export const StudioPage: React.FC = () => {
   const [projectManagerOpen, setProjectManagerOpen] = useState(false);
   const [bulkImportOpen, setBulkImportOpen] = useState(false);
   const [researchReportOpen, setResearchReportOpen] = useState(false);
+  const [aboutOpen, setAboutOpen] = useState(false);
   const [pendingNavTarget, setPendingNavTarget] = useState<'catalog' | 'dashboard' | null>(null);
   const [exportDefaultFormat, setExportDefaultFormat] = useState<'pdf' | 'png'>('pdf');
   const [exportDefaultScope, setExportDefaultScope] = useState<ExportRequest['scope']>('book');
@@ -145,7 +157,28 @@ export const StudioPage: React.FC = () => {
     return () => ro.disconnect();
   }, [fitMode, setZoom, editorSurface, project, activeWorkspaceId]);
 
-  // Global keyboard shortcuts (disabled when typing in inputs)
+  // Expose unsaved-state + save hook for desktop close-guard and warn on unload
+  useEffect(() => {
+    window.__umcoHasUnsaved = () =>
+      useCatalogStore.getState().saveStatus === 'unsaved';
+    window.__umcoSaveNow = () =>
+      useCatalogStore.getState().saveNow({ manual: false });
+
+    const onBeforeUnload = (e: BeforeUnloadEvent) => {
+      if (useCatalogStore.getState().saveStatus === 'unsaved') {
+        e.preventDefault();
+        e.returnValue = '';
+      }
+    };
+    window.addEventListener('beforeunload', onBeforeUnload);
+    return () => {
+      window.removeEventListener('beforeunload', onBeforeUnload);
+      delete window.__umcoHasUnsaved;
+      delete window.__umcoSaveNow;
+    };
+  }, []);
+
+  // Global Windows & Editor Keyboard Shortcuts
   useEffect(() => {
     const handler = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
@@ -156,22 +189,80 @@ export const StudioPage: React.FC = () => {
           target.tagName === 'SELECT' ||
           target.isContentEditable);
 
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
+      const key = e.key.toLowerCase();
+      const mod = e.ctrlKey || e.metaKey;
+
+      if (mod && key === 's') {
         e.preventDefault();
-        void saveNow();
+        if (e.shiftKey) {
+          const st = useCatalogStore.getState();
+          if (st.project) {
+            const nextName = window.prompt(
+              'Save project copy as:',
+              `${st.project.name} - Copy`
+            );
+            if (nextName && nextName.trim()) {
+              void saveProjectAs(nextName.trim()).catch((err) =>
+                notify.error(
+                  'Save As failed',
+                  err instanceof Error ? err.message : 'Unable to save copy'
+                )
+              );
+            }
+          }
+        } else {
+          void saveNow({ manual: true });
+        }
+        return;
+      }
+
+      if (mod && key === 'p') {
+        e.preventDefault();
+        const st = useCatalogStore.getState();
+        if (st.editorSurface === 'workspace' && st.activeWorkspaceId) {
+          setShowWorkspaceExportModal(true);
+        } else {
+          setExportDefaultFormat('pdf');
+          setExportDefaultScope('book');
+          setShowExportModal(true);
+        }
+        return;
+      }
+
+      if (mod && key === 'o') {
+        e.preventDefault();
+        setProjectManagerOpen(true);
+        return;
+      }
+
+      if (mod && key === 'n') {
+        e.preventDefault();
+        setProjectManagerOpen(true);
+        setTimeout(() => {
+          const inp = document.querySelector<HTMLInputElement>(
+            'input[placeholder*="Catalog project name"]'
+          );
+          inp?.focus();
+        }, 60);
         return;
       }
 
       if (isTextInput) return;
 
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
+      if (mod && key === 'y') {
+        e.preventDefault();
+        redo();
+        return;
+      }
+
+      if (mod && key === 'z') {
         e.preventDefault();
         if (e.shiftKey) redo();
         else undo();
         return;
       }
 
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'd') {
+      if (mod && key === 'd') {
         e.preventDefault();
         const st = useCatalogStore.getState();
         if (st.selectedTarget?.type === 'product') {
@@ -185,9 +276,19 @@ export const StudioPage: React.FC = () => {
       if (e.key === 'Delete') {
         const st = useCatalogStore.getState();
         const pg = st.project?.pages[st.activePageIndex];
-        if (st.selectedTarget?.type === 'product' && pg) {
+        const sel = st.selectedTarget;
+        if (sel?.type === 'product' && pg) {
+          const pl = pg.placements.find((x) => x.placementId === sel.placementId);
+          const pr = st.project?.products.find((x) => x.id === sel.productId);
+          if (pl?.locked || pr?.locked) {
+            notify.warning(
+              'Product locked',
+              'Unlock this product before deleting it.'
+            );
+            return;
+          }
           if (confirm('Remove the selected product row from this page?')) {
-            removePlacement(pg.id, st.selectedTarget.placementId);
+            removePlacement(pg.id, sel.placementId);
           }
         }
         return;
@@ -197,7 +298,10 @@ export const StudioPage: React.FC = () => {
         selectTarget(null);
         setShowExportModal(false);
         setShowDesignSettingsModal(false);
+        setShowCustomFieldsModal(false);
+        setShowShortcutsModal(false);
         setProjectManagerOpen(false);
+        setAboutOpen(false);
       }
     };
 
@@ -205,6 +309,7 @@ export const StudioPage: React.FC = () => {
     return () => window.removeEventListener('keydown', handler);
   }, [
     saveNow,
+    saveProjectAs,
     undo,
     redo,
     duplicateProduct,
@@ -212,7 +317,10 @@ export const StudioPage: React.FC = () => {
     removePlacement,
     selectTarget,
     setShowExportModal,
+    setShowWorkspaceExportModal,
     setShowDesignSettingsModal,
+    setShowCustomFieldsModal,
+    setShowShortcutsModal,
   ]);
 
   const filteredProducts = useMemo(() => {
@@ -222,6 +330,8 @@ export const StudioPage: React.FC = () => {
       formCategory: filterFormCategory,
       therapeuticCategory: filterTherapeuticCategory,
       subcategory: filterSubcategory,
+      customFieldKey: filterCustomFieldKey,
+      customFieldValue: filterCustomFieldValue,
     });
     return sortProducts(matched, filterSortBy, project);
   }, [
@@ -230,6 +340,8 @@ export const StudioPage: React.FC = () => {
     filterFormCategory,
     filterTherapeuticCategory,
     filterSubcategory,
+    filterCustomFieldKey,
+    filterCustomFieldValue,
     filterSortBy,
   ]);
 
@@ -368,9 +480,11 @@ export const StudioPage: React.FC = () => {
       }
       case 'duplicate':
         duplicateWorkspaceCard(activeWorkspace.id, instanceKey);
+        notify.info('Card duplicated', 'Added an extra display card in this workspace.');
         break;
       case 'exclude':
         excludeProductFromWorkspace(activeWorkspace.id, instanceKey);
+        notify.info('Excluded from workspace', 'You can restore it anytime from Excluded Products.');
         break;
       case 'remove':
         removeProductFromWorkspace(activeWorkspace.id, instanceKey);
@@ -397,6 +511,31 @@ export const StudioPage: React.FC = () => {
 
   return (
     <div className="studio-shell" data-theme={uiTheme}>
+      <AppMenuBar
+        onOpenNewProject={() => {
+          setProjectManagerOpen(true);
+          setTimeout(() => {
+            const inp = document.querySelector<HTMLInputElement>(
+              'input[placeholder*="Catalog project name"]'
+            );
+            inp?.focus();
+          }, 60);
+        }}
+        onOpenProjectManager={() => setProjectManagerOpen(true)}
+        onOpenPrintStudio={() => {
+          if (editorSurface === 'workspace' && activeWorkspace) {
+            setShowWorkspaceExportModal(true);
+          } else {
+            setExportDefaultFormat('pdf');
+            setExportDefaultScope('book');
+            setShowExportModal(true);
+          }
+        }}
+        onOpenBulkImport={() => setBulkImportOpen(true)}
+        onOpenPdfAlternatives={() => setShowPdfImportModal(true)}
+        onOpenAbout={() => setAboutOpen(true)}
+      />
+
       <TopToolbar
         onOpenProjectManager={() => setProjectManagerOpen(true)}
         onOpenBulkImport={() => setBulkImportOpen(true)}
@@ -844,6 +983,40 @@ export const StudioPage: React.FC = () => {
       <WorkspaceModal />
       <WorkspaceExportModal />
       <WorkspaceActionModals />
+      <CustomFieldsModal />
+      <ShortcutsModal />
+
+      {aboutOpen && (
+        <div className="modal-backdrop" onClick={() => setAboutOpen(false)}>
+          <div
+            className="modal-card"
+            style={{ maxWidth: 440 }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="modal-header">
+              <h2 style={{ margin: 0 }}>About UMCO Catalog Studio</h2>
+            </div>
+            <div className="modal-body" style={{ fontSize: 13, lineHeight: 1.55 }}>
+              <strong>UMCO Pharmaceutical Catalog Studio v1.2.0</strong>
+              <p style={{ margin: '6px 0' }}>
+                Professional Multi-Page Pharmaceutical Catalog Designer, Smart Organizer &amp; PDF Publishing System.
+              </p>
+              <p style={{ margin: '6px 0', color: 'var(--text-muted)' }}>
+                Developed by En-Dhiaa &bull; &copy; 2026 UMCO PHARM
+              </p>
+            </div>
+            <div className="modal-footer">
+              <button
+                type="button"
+                className="btn btn-primary"
+                onClick={() => setAboutOpen(false)}
+              >
+                OK
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {pendingNavTarget && (
         <div
@@ -905,7 +1078,7 @@ export const StudioPage: React.FC = () => {
       {/* Compact Non-Intrusive Application Footer (Section 8) */}
       <footer className="studio-app-footer no-print" data-testid="studio-app-footer">
         <span>
-          <strong>UMCO Catalog</strong> • Studio v{project.version || '1.0.0'} •{' '}
+          <strong>UMCO Catalog</strong> • Studio v1.2.0 •{' '}
           {editorSurface === 'workspace' && activeWorkspace
             ? `Product Print Workspace: ${activeWorkspace.name}`
             : `Catalog Book (${project.pages.length} pages)`}
@@ -914,6 +1087,7 @@ export const StudioPage: React.FC = () => {
           Developed by <strong>En-Dhiaa</strong> • &copy; 2026 UMCO PHARM
         </span>
       </footer>
+      <ToastHost />
     </div>
   );
 };

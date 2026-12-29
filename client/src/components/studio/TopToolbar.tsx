@@ -33,6 +33,8 @@ import {
   Sun,
   Trash2,
   Undo2,
+  Volume2,
+  VolumeX,
   Wrench,
   ZoomIn,
   ZoomOut,
@@ -41,6 +43,8 @@ import {
   useCatalogStore,
   type WorkspaceInspectorSection,
 } from '../../store/catalogStore';
+import { useToastStore } from '../../store/toastStore';
+import { notify } from '../../utils/notify';
 
 interface TopToolbarProps {
   onOpenProjectManager: () => void;
@@ -65,6 +69,9 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
   onToggleRightDrawer,
   onRequestNavigateSurface,
 }) => {
+  const soundMuted = useToastStore((s) => s.soundMuted);
+  const toggleSoundMuted = useToastStore((s) => s.toggleSoundMuted);
+
   const navigate = useNavigate();
   const {
     project,
@@ -112,6 +119,10 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
     document.addEventListener('mousedown', onDocClick);
     return () => document.removeEventListener('mousedown', onDocClick);
   }, []);
+
+  useEffect(() => {
+    setOpenMenu(null);
+  }, [editorSurface]);
 
   const hasWorkspaces = (project?.workspaces?.length || 0) > 0;
   const activeWorkspace =
@@ -177,15 +188,15 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
           <nav className="studio-breadcrumb" aria-label="Workspace navigation">
             <button
               type="button"
-              className="btn btn-sm"
+              className="btn btn-sm hide-on-mobile"
               data-testid="nav-dashboard-btn"
               title="Open Projects Dashboard"
               onClick={() => onRequestNavigateSurface('dashboard')}
             >
               <Home size={12} />
-              <span className="hide-on-mobile">Dashboard</span>
+              <span>Dashboard</span>
             </button>
-            <span className="studio-crumb-sep">/</span>
+            <span className="studio-crumb-sep hide-on-mobile">/</span>
             <button
               type="button"
               className="back-book-pill"
@@ -195,20 +206,13 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
             >
               <ArrowLeft size={13} />
               <BookOpen size={13} />
-              <span>Catalog Book</span>
+              <span className="hide-on-mobile">Catalog Book</span>
+              <span className="show-only-mobile">Book</span>
             </button>
             <span className="studio-crumb-sep hide-on-mobile">/</span>
             <select
-              className="select"
+              className="select ws-switcher-select hide-on-mobile"
               data-testid="ws-switcher-select"
-              style={{
-                height: 28,
-                padding: '0 8px',
-                fontWeight: 700,
-                fontSize: 12,
-                width: 'auto',
-                maxWidth: 185,
-              }}
               value={activeWorkspace.id}
               onChange={(e) => setActiveWorkspaceId(e.target.value)}
             >
@@ -228,7 +232,7 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
           <button
             type="button"
             className="btn"
-            onClick={() => void saveNow()}
+            onClick={() => void saveNow({ manual: true })}
             title="Save Project (Ctrl+S)"
           >
             <Save size={14} />
@@ -257,7 +261,7 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
           <span className="toolbar-divider hide-on-mobile" />
 
           {/* Manage Menu */}
-          <div className="toolbar-dropdown-wrap">
+          <div className="toolbar-dropdown-wrap hide-on-mobile">
             <button
               type="button"
               className="btn"
@@ -271,6 +275,18 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
             </button>
             {openMenu === 'manage' && (
               <div className="toolbar-dropdown-menu">
+                <button
+                  type="button"
+                  className="toolbar-dropdown-item"
+                  onClick={() => {
+                    const nextMuted = toggleSoundMuted();
+                    setOpenMenu(null);
+                    notify.info(nextMuted ? 'Sounds muted' : 'Sounds enabled');
+                  }}
+                >
+                  <span>{soundMuted ? 'Unmute UI Sounds' : 'Mute UI Sounds'}</span>
+                  {soundMuted ? <VolumeX size={12} /> : <Volume2 size={12} />}
+                </button>
                 <button
                   type="button"
                   className="toolbar-dropdown-item"
@@ -347,7 +363,7 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
           </div>
 
           {/* Design Menu */}
-          <div className="toolbar-dropdown-wrap">
+          <div className="toolbar-dropdown-wrap hide-on-mobile">
             <button
               type="button"
               className="btn"
@@ -401,10 +417,10 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
           </div>
 
           {/* View Menu */}
-          <div className="toolbar-dropdown-wrap">
+          <div className="toolbar-dropdown-wrap hide-on-mobile">
             <button
               type="button"
-              className="btn hide-on-mobile"
+              className="btn"
               data-testid="ws-menu-view"
               onClick={() => toggleMenu('view')}
               title="Zoom, Planning Grid, Guides & View Mode"
@@ -507,10 +523,10 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
           </div>
 
           {/* More Menu */}
-          <div className="toolbar-dropdown-wrap">
+          <div className="toolbar-dropdown-wrap hide-on-mobile">
             <button
               type="button"
-              className="btn hide-on-mobile"
+              className="btn"
               data-testid="ws-menu-more"
               onClick={() => toggleMenu('more')}
               title="Advanced Settings, Reset, Theme & Info"
@@ -537,6 +553,18 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
                 >
                   <span>Switch to {uiTheme === 'light' ? 'Dark' : 'Light'} UI Theme</span>
                   {uiTheme === 'light' ? <Moon size={12} /> : <Sun size={12} />}
+                </button>
+                <button
+                  type="button"
+                  className="toolbar-dropdown-item"
+                  onClick={() => {
+                    const nextMuted = toggleSoundMuted();
+                    setOpenMenu(null);
+                    notify.info(nextMuted ? 'Sounds muted' : 'Sounds enabled');
+                  }}
+                >
+                  <span>{soundMuted ? 'Unmute UI Sounds' : 'Mute UI Sounds'}</span>
+                  {soundMuted ? <VolumeX size={12} /> : <Volume2 size={12} />}
                 </button>
                 <button
                   type="button"
@@ -583,13 +611,13 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
 
           <button
             type="button"
-            className="btn"
+            className="btn hide-on-mobile"
             data-testid="ws-preview-btn"
             onClick={() => setShowWorkspacePreviewModal(true)}
             title="Live Workspace Print Preview"
           >
             <Eye size={14} />
-            <span className="hide-on-mobile">Preview</span>
+            <span>Preview</span>
           </button>
 
           <button
@@ -665,7 +693,8 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
               style={{ height: 24, border: 'none' }}
               onClick={() => setEditorSurface('catalog')}
             >
-              Catalog Book
+              <span>Catalog</span>
+              <span className="hide-below-1180"> Book</span>
             </button>
             <button
               type="button"
@@ -679,7 +708,9 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
                 )
               }
             >
-              <LayoutGrid size={12} /> Print Workspace
+              <LayoutGrid size={12} />
+              <span className="hide-below-1180">Print </span>
+              <span>Workspace</span>
             </button>
           </div>
         )}
@@ -688,7 +719,7 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
       <div className="toolbar-group toolbar-right-group">
         <button
           className="btn hide-on-mobile"
-          onClick={() => void saveNow()}
+          onClick={() => void saveNow({ manual: true })}
           title="Save Project (Ctrl+S)"
         >
           <Save size={14} /> Save
@@ -719,7 +750,8 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
           title="Create Product Print Workspace"
         >
           <PlusSquare size={14} color="#c81d25" />
-          <span>Add Workspace</span>
+          <span className="hide-below-1180">Add </span>
+          <span>Workspace</span>
         </button>
 
         {/* Categorized Design Menu (Full Design + Page Design Settings) */}
@@ -903,6 +935,18 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
               >
                 <span>Switch to {uiTheme === 'light' ? 'Dark' : 'Light'} UI Theme</span>
                 {uiTheme === 'light' ? <Moon size={13} /> : <Sun size={13} />}
+              </button>
+              <button
+                type="button"
+                className="toolbar-dropdown-item"
+                onClick={() => {
+                  const nextMuted = toggleSoundMuted();
+                  setOpenMenu(null);
+                  notify.info(nextMuted ? 'Sounds muted' : 'Sounds enabled');
+                }}
+              >
+                <span>{soundMuted ? 'Unmute UI Sounds' : 'Mute UI Sounds'}</span>
+                {soundMuted ? <VolumeX size={13} /> : <Volume2 size={13} />}
               </button>
             </div>
           )}

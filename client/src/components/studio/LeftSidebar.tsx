@@ -32,6 +32,7 @@ import {
 import { getWorkspaceDimensionsMm } from '@shared/defaults';
 import { useCatalogStore } from '../../store/catalogStore';
 import { PharmaceuticalCatalogPage } from '../print/PharmaceuticalCatalogPage';
+import { notify } from '../../utils/notify';
 import {
   analyzePageLayout,
   computeBookPageDisplayNumber,
@@ -218,6 +219,8 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
     filterFormCategory,
     filterTherapeuticCategory,
     filterSubcategory,
+    filterCustomFieldKey,
+    filterCustomFieldValue,
     filterSortBy,
     selectedTarget,
     editorSurface,
@@ -279,11 +282,17 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
     try {
       const cat: AssetItem['category'] =
         assetFilter === 'all' ? 'product' : assetFilter;
-      for (const f of Array.from(files)) {
+      const fileList = Array.from(files);
+      for (const f of fileList) {
         await uploadAssetFile(f, cat);
       }
+      notify.success(
+        fileList.length === 1 ? 'Image uploaded' : 'Images uploaded',
+        `${fileList.length} ${fileList.length === 1 ? 'file' : 'files'} added to Assets.`
+      );
     } catch (err) {
-      alert(err instanceof Error ? err.message : 'Upload failed');
+      const msg = err instanceof Error ? err.message : 'Upload failed';
+      notify.error('Upload failed', msg);
     } finally {
       setUploading(false);
     }
@@ -327,7 +336,7 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
       }));
       return;
     }
-    alert('Select a product row on the page first to replace its package image.');
+    notify.info('Select a product row', 'Click a product row on the page first to replace its package image.');
   };
 
   const filteredProducts = sortProducts(
@@ -336,6 +345,8 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
       formCategory: filterFormCategory,
       therapeuticCategory: filterTherapeuticCategory,
       subcategory: filterSubcategory,
+      customFieldKey: filterCustomFieldKey,
+      customFieldValue: filterCustomFieldValue,
     }),
     filterSortBy,
     project

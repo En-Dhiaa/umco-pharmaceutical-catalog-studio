@@ -67,6 +67,21 @@ const ELEMENT_LABELS: Record<WorkspaceCardElementKey, string> = {
   arabicDescription: 'Arabic Description',
 };
 
+const ELEMENT_SHOW_FLAG: Record<
+  WorkspaceCardElementKey,
+  | 'showProductName'
+  | 'showArabicName'
+  | 'showDosageForm'
+  | 'showIngredients'
+  | 'showArabicDescription'
+> = {
+  productName: 'showProductName',
+  arabicName: 'showArabicName',
+  dosageForm: 'showDosageForm',
+  ingredients: 'showIngredients',
+  arabicDescription: 'showArabicDescription',
+};
+
 const DISPLAY_LAYOUT_PRESETS: Array<{
   key: string;
   label: string;
@@ -236,6 +251,31 @@ export const WorkspaceInspector: React.FC = () => {
       });
     } else {
       updateDesignPatch({ elementOrder: next });
+    }
+  };
+
+  const isElementVisible = (elKey: WorkspaceCardElementKey): boolean => {
+    const flag = ELEMENT_SHOW_FLAG[elKey];
+    if (!workspace.design[flag]) return false;
+    if (isCustomCardMode && (selectedOverride.hiddenElements || []).includes(elKey)) {
+      return false;
+    }
+    return true;
+  };
+
+  const toggleElementVisibility = (elKey: WorkspaceCardElementKey) => {
+    const flag = ELEMENT_SHOW_FLAG[elKey];
+    if (isCustomCardMode && selectedKey && workspace.design[flag]) {
+      const prevHidden = selectedOverride.hiddenElements || [];
+      const nextHidden = prevHidden.includes(elKey)
+        ? prevHidden.filter((k) => k !== elKey)
+        : [...prevHidden, elKey];
+      updateWorkspaceCardOverride(workspace.id, selectedKey, {
+        customOverrideEnabled: true,
+        hiddenElements: nextHidden,
+      });
+    } else {
+      updateDesignPatch({ [flag]: !workspace.design[flag] });
     }
   };
 
@@ -681,42 +721,73 @@ export const WorkspaceInspector: React.FC = () => {
               <div className="field-row">
                 <label className="field-label">Element Positions (Reorder Details)</label>
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
-                  {currentElementOrder.map((elKey, idx) => (
-                    <div
-                      key={elKey}
-                      style={{
-                        display: 'flex',
-                        alignItems: 'center',
-                        justifyContent: 'space-between',
-                        padding: '3px 6px',
-                        borderRadius: 4,
-                        border: '1px solid var(--border-color)',
-                        fontSize: 11,
-                      }}
-                    >
-                      <span>{ELEMENT_LABELS[elKey]}</span>
-                      <span style={{ display: 'flex', gap: 2 }}>
-                        <button
-                          type="button"
-                          className="btn btn-sm"
-                          style={{ padding: '1px 5px', height: 20 }}
-                          disabled={idx === 0}
-                          onClick={() => moveElementOrder(idx, -1)}
+                  {currentElementOrder.map((elKey, idx) => {
+                    const visible = isElementVisible(elKey);
+                    return (
+                      <div
+                        key={elKey}
+                        style={{
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'space-between',
+                          padding: '3px 6px',
+                          borderRadius: 4,
+                          border: '1px solid var(--border-color)',
+                          fontSize: 11,
+                          background: visible ? 'transparent' : 'var(--bg-subtle)',
+                        }}
+                      >
+                        <span
+                          style={{
+                            opacity: visible ? 1 : 0.5,
+                            textDecoration: visible ? 'none' : 'line-through',
+                          }}
                         >
-                          <ArrowUp size={11} />
-                        </button>
-                        <button
-                          type="button"
-                          className="btn btn-sm"
-                          style={{ padding: '1px 5px', height: 20 }}
-                          disabled={idx === currentElementOrder.length - 1}
-                          onClick={() => moveElementOrder(idx, 1)}
-                        >
-                          <ArrowDown size={11} />
-                        </button>
-                      </span>
-                    </div>
-                  ))}
+                          {ELEMENT_LABELS[elKey]}
+                        </span>
+                        <span style={{ display: 'flex', gap: 2 }}>
+                          <button
+                            type="button"
+                            className="btn btn-sm"
+                            data-testid={`ws-el-toggle-${elKey}`}
+                            title={
+                              visible
+                                ? `Hide ${ELEMENT_LABELS[elKey]}`
+                                : `Show ${ELEMENT_LABELS[elKey]}`
+                            }
+                            style={{
+                              padding: '1px 5px',
+                              height: 20,
+                              color: visible ? 'var(--text-secondary)' : '#dc2626',
+                            }}
+                            onClick={() => toggleElementVisibility(elKey)}
+                          >
+                            {visible ? <Eye size={11} /> : <EyeOff size={11} />}
+                          </button>
+                          <button
+                            type="button"
+                            className="btn btn-sm"
+                            style={{ padding: '1px 5px', height: 20 }}
+                            disabled={idx === 0}
+                            title="Move Up"
+                            onClick={() => moveElementOrder(idx, -1)}
+                          >
+                            <ArrowUp size={11} />
+                          </button>
+                          <button
+                            type="button"
+                            className="btn btn-sm"
+                            style={{ padding: '1px 5px', height: 20 }}
+                            disabled={idx === currentElementOrder.length - 1}
+                            title="Move Down"
+                            onClick={() => moveElementOrder(idx, 1)}
+                          >
+                            <ArrowDown size={11} />
+                          </button>
+                        </span>
+                      </div>
+                    );
+                  })}
                 </div>
               </div>
             </div>

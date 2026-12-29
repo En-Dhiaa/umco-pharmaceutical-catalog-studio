@@ -11,8 +11,9 @@ import {
   BUILTIN_WORKSPACE_PRESETS,
   createDefaultPageDesign,
   createDemoProject,
+  createEmptyProject,
 } from '../../../shared/defaults.js';
-import type { FontAsset } from '../../../shared/types.js';
+import type { CatalogProject, FontAsset } from '../../../shared/types.js';
 
 let dbInstance: DatabaseSync | null = null;
 
@@ -304,6 +305,7 @@ function initSchema(db: DatabaseSync): void {
 
 function seedDefaults(db: DatabaseSync): void {
   const now = new Date().toISOString();
+  const cleanInitial = process.env.UMCO_EMPTY_INITIAL_DB === '1';
 
   // Seed built-in fonts if files exist
   const upsertFont = db.prepare(`
@@ -328,30 +330,32 @@ function seedDefaults(db: DatabaseSync): void {
     }
   }
 
-  // Seed demo assets if files exist
-  const demoAssets = [
-    { id: 'demo-mela', name: 'MELA Cream Package', filename: 'mela-package.png' },
-    { id: 'demo-gentacin', name: 'GENTACIN Cream Package', filename: 'gentacin-package.png' },
-    { id: 'demo-neproct', name: 'Neproct Cream Package', filename: 'neproct-package.png' },
-    { id: 'demo-adapalen', name: 'ADAPALEN Gel Package', filename: 'adapalen-package.png' },
-  ];
-  const upsertAsset = db.prepare(`
-    INSERT OR IGNORE INTO assets (id, name, original_name, category, mime_type, size_bytes, filename, url, is_builtin, created_at)
-    VALUES (?, ?, ?, 'product', 'image/png', ?, ?, ?, 1, ?)
-  `);
-  for (const asset of demoAssets) {
-    const p = path.join(ASSETS_DEMO_DIR, asset.filename);
-    if (fs.existsSync(p)) {
-      const size = fs.statSync(p).size;
-      upsertAsset.run(
-        asset.id,
-        asset.name,
-        asset.filename,
-        size,
-        asset.filename,
-        `/api/assets/demo/${asset.filename}`,
-        now
-      );
+  // Seed demo assets only when not creating a clean empty distribution DB
+  if (!cleanInitial) {
+    const demoAssets = [
+      { id: 'demo-mela', name: 'MELA Cream Package', filename: 'mela-package.png' },
+      { id: 'demo-gentacin', name: 'GENTACIN Cream Package', filename: 'gentacin-package.png' },
+      { id: 'demo-neproct', name: 'Neproct Cream Package', filename: 'neproct-package.png' },
+      { id: 'demo-adapalen', name: 'ADAPALEN Gel Package', filename: 'adapalen-package.png' },
+    ];
+    const upsertAsset = db.prepare(`
+      INSERT OR IGNORE INTO assets (id, name, original_name, category, mime_type, size_bytes, filename, url, is_builtin, created_at)
+      VALUES (?, ?, ?, 'product', 'image/png', ?, ?, ?, 1, ?)
+    `);
+    for (const asset of demoAssets) {
+      const p = path.join(ASSETS_DEMO_DIR, asset.filename);
+      if (fs.existsSync(p)) {
+        const size = fs.statSync(p).size;
+        upsertAsset.run(
+          asset.id,
+          asset.name,
+          asset.filename,
+          size,
+          asset.filename,
+          `/api/assets/demo/${asset.filename}`,
+          now
+        );
+      }
     }
   }
 
@@ -398,19 +402,21 @@ function seedDefaults(db: DatabaseSync): void {
     );
   }
 
-  // Seed demo project if no projects exist
+  // Seed initial project if no projects exist
   const countRow = db.prepare('SELECT COUNT(*) as cnt FROM projects').get() as {
     cnt: number;
   };
   if (countRow.cnt === 0) {
-    const demo = createDemoProject();
-    insertProjectTree(db, demo);
+    const initialProject = cleanInitial
+      ? createEmptyProject('proj-umco-main', 'UMCO Pharmaceutical Catalog')
+      : createDemoProject();
+    insertProjectTree(db, initialProject);
   }
 }
 
 export function insertProjectTree(
   db: DatabaseSync,
-  project: ReturnType<typeof createDemoProject>
+  project: CatalogProject
 ): void {
   db.exec('BEGIN');
   try {
@@ -418,6 +424,7 @@ export function insertProjectTree(
       unmatchedPdfAlternatives: project.unmatchedPdfAlternatives,
       originalProductOrder: project.originalProductOrder,
       pdfAlternativesMeta: project.pdfAlternativesMeta,
+      customFieldDefinitions: project.customFieldDefinitions,
     };
     db.prepare(`
       INSERT INTO projects (id, name, description, version, is_demo, design_json, project_meta_json, created_at, updated_at)
@@ -454,6 +461,7 @@ export function insertProjectTree(
         importStatus: prod.importStatus,
         imageMatch: prod.imageMatch,
         research: prod.research,
+        customFields: prod.customFields,
       };
       insertProduct.run(
         prod.id,

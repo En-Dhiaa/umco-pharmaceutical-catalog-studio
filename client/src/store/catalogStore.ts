@@ -10,6 +10,7 @@ import type {
   CatalogPage,
   CatalogProject,
   CoverImageConfig,
+  CustomFieldDefinition,
   FontAsset,
   FooterConfig,
   FullDesignSettings,
@@ -35,6 +36,7 @@ import {
   sortProducts,
   type FormFilterKey,
   type ProductSortKey,
+  type SmartOrganizePlan,
 } from '../utils/productFiltering';
 import {
   getDynamicWorkspaceCategories,
@@ -43,6 +45,7 @@ import {
   resolveOrderedWorkspaceProducts,
 } from '../utils/workspaceEngine';
 import type { SelectionTarget } from '../components/print/PharmaceuticalCatalogPage';
+import { notify } from '../utils/notify';
 
 export type SaveStatus = 'saved' | 'saving' | 'unsaved' | 'failed';
 export type LeftSidebarTab =
@@ -101,11 +104,15 @@ interface CatalogStoreState {
   designSettingsTab: DesignSettingsTab;
   showExportModal: boolean;
   showPdfImportModal: boolean;
+  showCustomFieldsModal: boolean;
+  showShortcutsModal: boolean;
   leftTab: LeftSidebarTab;
   searchProductQuery: string;
   filterFormCategory: FormFilterKey;
   filterTherapeuticCategory: string;
   filterSubcategory: string;
+  filterCustomFieldKey: string;
+  filterCustomFieldValue: string;
   filterSortBy: ProductSortKey;
   viewMode: 'book' | 'filtered';
   filteredPageIndex: number;
@@ -131,9 +138,10 @@ interface CatalogStoreState {
   createProject: (name: string, mode: 'empty' | 'demo') => Promise<CatalogProject>;
   renameProject: (id: string, name: string) => Promise<void>;
   duplicateProject: (id: string) => Promise<CatalogProject>;
+  saveProjectAs: (newName: string) => Promise<CatalogProject | null>;
   deleteProject: (id: string) => Promise<void>;
   importProjectArchive: (file: File) => Promise<{ warnings: string[] }>;
-  saveNow: () => Promise<void>;
+  saveNow: (opts?: { manual?: boolean }) => Promise<void>;
 
   // Editor state & history
   setActivePageIndex: (index: number) => void;
@@ -144,21 +152,29 @@ interface CatalogStoreState {
   setDesignSettingsTab: (tab: DesignSettingsTab) => void;
   setShowExportModal: (val: boolean) => void;
   setShowPdfImportModal: (val: boolean) => void;
+  setShowCustomFieldsModal: (val: boolean) => void;
+  setShowShortcutsModal: (val: boolean) => void;
   setLeftTab: (tab: LeftSidebarTab) => void;
   setSearchProductQuery: (q: string) => void;
   setFilterFormCategory: (form: FormFilterKey) => void;
   setFilterTherapeuticCategory: (category: string) => void;
   setFilterSubcategory: (sub: string) => void;
+  setFilterCustomFieldKey: (key: string) => void;
+  setFilterCustomFieldValue: (val: string) => void;
   setFilterSortBy: (sort: ProductSortKey) => void;
   setViewMode: (mode: 'book' | 'filtered') => void;
   setFilteredPageIndex: (index: number) => void;
   resetFilters: () => void;
   addCustomCategory: (name: string) => void;
+  addCustomFieldDefinition: (def: Omit<CustomFieldDefinition, 'id' | 'order'>) => void;
+  updateCustomFieldDefinition: (id: string, patch: Partial<CustomFieldDefinition>) => void;
+  deleteCustomFieldDefinition: (id: string) => void;
   applyPdfAlternativesResult: (updatedProject: CatalogProject) => void;
   applyProductOrderingToBook: (
     orderedProducts: Product[],
     pageNamePrefix?: string
   ) => void;
+  applySmartOrganizePlan: (plan: SmartOrganizePlan) => void;
   restoreOriginalImportOrder: () => void;
   moveMultiplePlacementsToPage: (
     fromPageId: string,
@@ -334,11 +350,15 @@ export const useCatalogStore = create<CatalogStoreState>((set, get) => ({
   designSettingsTab: 'fullDesign',
   showExportModal: false,
   showPdfImportModal: false,
+  showCustomFieldsModal: false,
+  showShortcutsModal: false,
   leftTab: 'pages',
   searchProductQuery: '',
   filterFormCategory: 'all',
   filterTherapeuticCategory: 'all',
   filterSubcategory: 'all',
+  filterCustomFieldKey: 'all',
+  filterCustomFieldValue: '',
   filterSortBy: 'custom',
   viewMode: 'book',
   filteredPageIndex: 0,
@@ -365,6 +385,10 @@ export const useCatalogStore = create<CatalogStoreState>((set, get) => ({
     }),
   setFilterSubcategory: (filterSubcategory) =>
     set({ filterSubcategory, filteredPageIndex: 0 }),
+  setFilterCustomFieldKey: (filterCustomFieldKey) =>
+    set({ filterCustomFieldKey, filterCustomFieldValue: '', filteredPageIndex: 0 }),
+  setFilterCustomFieldValue: (filterCustomFieldValue) =>
+    set({ filterCustomFieldValue, filteredPageIndex: 0 }),
   setFilterSortBy: (filterSortBy) => set({ filterSortBy, filteredPageIndex: 0 }),
   setViewMode: (viewMode) => set({ viewMode, filteredPageIndex: 0 }),
   setFilteredPageIndex: (filteredPageIndex) =>
@@ -375,6 +399,8 @@ export const useCatalogStore = create<CatalogStoreState>((set, get) => ({
       filterFormCategory: 'all',
       filterTherapeuticCategory: 'all',
       filterSubcategory: 'all',
+      filterCustomFieldKey: 'all',
+      filterCustomFieldValue: '',
       filterSortBy: 'custom',
       viewMode: 'book',
       filteredPageIndex: 0,
@@ -385,7 +411,57 @@ export const useCatalogStore = create<CatalogStoreState>((set, get) => ({
       if (!clean || s.customCategories.includes(clean)) return s;
       return { customCategories: [...s.customCategories, clean] };
     }),
+  addCustomFieldDefinition: (def) => {
+    get().mutateProject((draft) => {
+      const existing = draft.customFieldDefinitions || [];
+      const baseSlug = def.key
+        .toLowerCase()
+        .replace(/[^a-z0-9\u0600-\u06FF]+/g, '_')
+        .replace(/^_+|_+$/g, '') || `field_${existing.length + 1}`;
+      let uniqueKey = baseSlug;
+      let counter = 2;
+      while (existing.some((f) => f.key === uniqueKey)) {
+        uniqueKey = `${baseSlug}_${counter++}`;
+      }
+      const next: CustomFieldDefinition = {
+        ...def,
+        id: uid('cf'),
+        key: uniqueKey,
+        order: existing.length,
+      };
+      draft.customFieldDefinitions = [...existing, next];
+      return draft;
+    });
+  },
+  updateCustomFieldDefinition: (id, patch) => {
+    get().mutateProject((draft) => {
+      const list = draft.customFieldDefinitions || [];
+      draft.customFieldDefinitions = list.map((f) =>
+        f.id === id ? { ...f, ...patch } : f
+      );
+      return draft;
+    });
+  },
+  deleteCustomFieldDefinition: (id) => {
+    get().mutateProject((draft) => {
+      const list = draft.customFieldDefinitions || [];
+      const removed = list.find((f) => f.id === id);
+      draft.customFieldDefinitions = list
+        .filter((f) => f.id !== id)
+        .map((f, idx) => ({ ...f, order: idx }));
+      if (removed) {
+        for (const p of draft.products) {
+          if (p.customFields && removed.key in p.customFields) {
+            delete p.customFields[removed.key];
+          }
+        }
+      }
+      return draft;
+    });
+  },
   setShowPdfImportModal: (showPdfImportModal) => set({ showPdfImportModal }),
+  setShowCustomFieldsModal: (showCustomFieldsModal) => set({ showCustomFieldsModal }),
+  setShowShortcutsModal: (showShortcutsModal) => set({ showShortcutsModal }),
 
   applyPdfAlternativesResult: (updatedProject) =>
     set((s) => ({
@@ -418,6 +494,28 @@ export const useCatalogStore = create<CatalogStoreState>((set, get) => ({
       return draft;
     });
     set({ activePageIndex: 0, viewMode: 'book', filterSortBy: 'custom' });
+  },
+
+  applySmartOrganizePlan: (plan) => {
+    const current = get().project;
+    if (!current) return;
+    get().mutateProject((draft) => {
+      if (!draft.originalProductOrder || draft.originalProductOrder.length === 0) {
+        draft.originalProductOrder = draft.pages
+          .flatMap((pg) => pg.placements.map((pl) => pl.productId))
+          .filter((id, i, arr) => arr.indexOf(id) === i);
+      }
+      const orderSet = new Set(plan.orderedProducts.map((p) => p.id));
+      const remaining = draft.products.filter((p) => !orderSet.has(p.id));
+      draft.products = [...plan.orderedProducts, ...remaining];
+      draft.pages = structuredClone(plan.proposedPages);
+      return draft;
+    });
+    set({ activePageIndex: 0, viewMode: 'book', filterSortBy: 'custom' });
+    notify.success(
+      'Catalog organized',
+      `Arranged ${plan.totalProducts} products across ${plan.pagesAfter} pages.`
+    );
   },
 
   restoreOriginalImportOrder: () => {
@@ -634,6 +732,34 @@ export const useCatalogStore = create<CatalogStoreState>((set, get) => ({
     return project;
   },
 
+  saveProjectAs: async (newName: string) => {
+    const current = get().project;
+    if (!current || !newName.trim()) return null;
+    await get().saveNow({ manual: false });
+    const { project: duplicated } = await api.duplicateProject(current.id);
+    const { project: renamed } = await api.renameProject(
+      duplicated.id,
+      newName.trim()
+    );
+    const { projects } = await api.listProjects();
+    set({
+      projects,
+      project: renamed,
+      activePageIndex: 0,
+      selectedTarget: null,
+      editorSurface: 'catalog',
+      activeWorkspaceId: renamed.workspaces?.[0]?.id ?? null,
+      activeWorkspacePageIndex: 0,
+      selectedWorkspaceProductId: null,
+      undoStack: [],
+      redoStack: [],
+      saveStatus: 'saved',
+      saveError: null,
+    });
+    notify.success('Saved copy', `Created "${renamed.name}".`);
+    return renamed;
+  },
+
   deleteProject: async (id: string) => {
     await api.deleteProject(id);
     const { projects } = await api.listProjects();
@@ -685,7 +811,7 @@ export const useCatalogStore = create<CatalogStoreState>((set, get) => ({
     return { warnings: res.warnings };
   },
 
-  saveNow: async () => {
+  saveNow: async (opts) => {
     const current = get().project;
     if (!current) return;
     if (autosaveTimer) {
@@ -703,11 +829,16 @@ export const useCatalogStore = create<CatalogStoreState>((set, get) => ({
         projects,
         project: s.project ? { ...s.project, updatedAt: saved.updatedAt } : saved,
       }));
+      if (opts?.manual) {
+        notify.success('Project saved', `${saved.name} saved to database.`);
+      }
     } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Save failed';
       set({
         saveStatus: 'failed',
-        saveError: err instanceof Error ? err.message : 'Save failed',
+        saveError: msg,
       });
+      notify.error('Save failed', msg);
     }
   },
 
@@ -1798,10 +1929,11 @@ export const useCatalogStore = create<CatalogStoreState>((set, get) => ({
         },
         planningGrid: def.planningGrid,
         pageBackgrounds: {},
-        cardOverrides: {},
-      };
-    });
-  },
+      cardOverrides: {},
+    };
+  });
+  notify.info('Workspace reset', 'Restored default workspace layout and styling.');
+},
 
   updateWorkspacePageBackground: (workspaceId, pageIndex, bg) => {
     get().updateWorkspace(workspaceId, (ws) => {
@@ -1828,6 +1960,7 @@ export const useCatalogStore = create<CatalogStoreState>((set, get) => ({
       design: ws.design,
     });
     set((s) => ({ workspacePresets: [...s.workspacePresets, preset] }));
+    notify.success('Preset saved', `Saved "${preset.name}" to reusable workspace presets.`);
   },
 
   deleteWorkspacePresetById: async (id) => {

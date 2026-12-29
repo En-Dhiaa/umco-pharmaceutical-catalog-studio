@@ -126,6 +126,30 @@ export const productDisplaySettingsSchema = z.object({
     .optional(),
 });
 
+export const customFieldTypeSchema = z.enum([
+  'text',
+  'number',
+  'currency',
+  'select',
+  'boolean',
+  'date',
+  'textarea',
+]);
+
+export const customFieldDefinitionSchema = z.object({
+  id: z.string().min(1),
+  key: z.string().min(1),
+  label: z.string().min(1),
+  labelAr: z.string().optional(),
+  type: customFieldTypeSchema,
+  required: z.boolean().optional(),
+  visible: z.boolean(),
+  showInCatalogPrint: z.boolean(),
+  options: z.array(z.string()).optional(),
+  currencySymbol: z.string().optional(),
+  order: z.number().int(),
+});
+
 export const productSchema = z.object({
   id: z.string().min(1),
   productName: z.string(),
@@ -176,6 +200,9 @@ export const productSchema = z.object({
       lastResearchedAt: z.string().nullable(),
       notes: z.string().optional(),
     })
+    .optional(),
+  customFields: z
+    .record(z.string(), z.union([z.string(), z.number(), z.boolean()]))
     .optional(),
   createdAt: z.string(),
   updatedAt: z.string(),
@@ -492,6 +519,7 @@ export const workspaceCardOverrideSchema = z.object({
   cardBorderColor: z.string().optional(),
   textAlign: z.enum(['left', 'center', 'right']).optional(),
   elementOrder: z.array(workspaceCardElementKeySchema).optional(),
+  hiddenElements: z.array(workspaceCardElementKeySchema).optional(),
 });
 
 export const workspaceDesignSettingsSchema = z.object({
@@ -613,6 +641,7 @@ export const catalogProjectSchema = z.object({
   unmatchedPdfAlternatives: z.array(unmatchedPdfAlternativeSchema).optional(),
   originalProductOrder: z.array(z.string()).optional(),
   pdfAlternativesMeta: pdfAlternativesImportMetaSchema.optional(),
+  customFieldDefinitions: z.array(customFieldDefinitionSchema).optional(),
   createdAt: z.string(),
   updatedAt: z.string(),
 });

@@ -1,0 +1,48 @@
+appId: com.umco.catalogstudio
+productName: UMCO Catalog Studio
+copyright: Copyright © 2026 UMCO PHARM • Developed by En-Dhiaa
+
+directories:
+  app: desktop/app
+  output: dist-desktop/release
+  buildResources: desktop/assets
+
+files:
+  - "**/*"
+
+asar: false
+
+extraResources:
+  - from: dist-desktop/staging/backend
+    to: backend
+    filter:
+      - "**/*"
+  - from: dist-desktop/staging/runtime
+    to: runtime
+    filter:
+      - "**/*"
+  - from: desktop/assets/icon.ico
+    to: icon.ico
+
+win:
+  target:
+    - target: nsis
+      arch:
+        - x64
+    - target: portable
+      arch:
+        - x64
+  icon: desktop/assets/icon.ico
+
+portable:
+  artifactName: UMCO-Catalog-Studio-${version}-Portable.${ext}
+
+nsis:
+  oneClick: false
+  perMachine: false
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: true
+  createStartMenuShortcut: true
+  shortcutName: UMCO Catalog Studio
+  deleteAppDataOnUninstall: false
+  artifactName: UMCO-Catalog-Studio-Setup-${version}.${ext}
