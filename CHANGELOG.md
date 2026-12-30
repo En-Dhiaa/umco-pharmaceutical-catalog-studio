@@ -1,5 +1,12 @@
 # Changelog — UMCO Pharmaceutical Catalog Studio
 
+## [1.2.1] - 2026-12-30
+
+### Bug Fixes
+- Fixed Windows NSIS Installer & Portable packaging omitting `resources/backend/node_modules` (causing `ERR_MODULE_NOT_FOUND: Cannot find package 'express'` when launched from outside the source repository).
+- Added `scripts/after-pack.mjs` `afterPack` hook with strict dependency verification before installer packaging.
+- Preserved `%APPDATA%\umco-catalog-studio-desktop\storage` user data across upgrades.
+
 ## [1.2.0] - 2026-12-29
 
 ### Highlights

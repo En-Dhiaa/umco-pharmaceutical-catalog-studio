@@ -1,6 +1,6 @@
 {
   "name": "umco-pharmaceutical-catalog-studio",
-  "version": "1.2.0",
+  "version": "1.2.1",
   "private": true,
   "description": "UMCO Pharmaceutical Catalog Studio — Multi-Page Pharmaceutical Catalog Designer & PDF Publishing System",
   "workspaces": [

@@ -12,6 +12,8 @@ files:
 
 asar: false
 
+afterPack: scripts/after-pack.cjs
+
 extraResources:
   - from: dist-desktop/staging/backend
     to: backend

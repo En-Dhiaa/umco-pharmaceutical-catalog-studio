@@ -34,9 +34,9 @@ Professional Multi-Page Pharmaceutical Catalog Designer & Print-Ready PDF Publis
 - Python 3 with `pymupdf` (for official PDF alternatives table extraction)
 - **Google Chrome or Chromium** (Playwright uses managed Chromium or falls back to system Chrome / Edge)
 
-## Windows Desktop Installer & Clean Release (`v1.2.0`)
+## Windows Desktop Installer & Clean Release (`v1.2.1`)
 
-Build both a Windows Installer (`dist-desktop/release/UMCO-Catalog-Studio-Setup-1.2.0.exe`) and a standalone Portable executable (`dist-desktop/release/UMCO-Catalog-Studio-1.2.0-Portable.exe`) containing the compiled studio app, bundled Node.js runtime, built-in fonts & templates, and a **clean empty starter database** (zero demo products on fresh install):
+Build both a Windows Installer (`dist-desktop/release/UMCO-Catalog-Studio-Setup-1.2.1.exe`) and a standalone Portable executable (`dist-desktop/release/UMCO-Catalog-Studio-1.2.1-Portable.exe`) containing the compiled studio app, bundled Node.js runtime, built-in fonts & templates, and a **clean empty starter database** (zero demo products on fresh install):
 
 ```bash
 npm run desktop:icon

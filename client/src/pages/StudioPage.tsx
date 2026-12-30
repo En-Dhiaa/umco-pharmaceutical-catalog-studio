@@ -1078,7 +1078,7 @@ export const StudioPage: React.FC = () => {
       {/* Compact Non-Intrusive Application Footer (Section 8) */}
       <footer className="studio-app-footer no-print" data-testid="studio-app-footer">
         <span>
-          <strong>UMCO Catalog</strong> • Studio v1.2.0 •{' '}
+          <strong>UMCO Catalog</strong> • Studio v1.2.1 •{' '}
           {editorSurface === 'workspace' && activeWorkspace
             ? `Product Print Workspace: ${activeWorkspace.name}`
             : `Catalog Book (${project.pages.length} pages)`}
